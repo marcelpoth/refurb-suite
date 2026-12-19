@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     support_url: str = "https://yardlo.se"
     base_url: str = "http://refurb.lan:8000"  # used inside QR codes
     asset_prefix: str = "YL"
-    # Printed on ShredOS wipe certificates ("Organisation Performing The Disk Erasure"); customer defaults to the company
+    # Printed on ShredOS wipe certificates ("Organisation Performing The Disk Erasure"); customer block stays empty unless set
     company_address: str = ""
     company_contact: str = ""
     company_phone: str = ""

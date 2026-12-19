@@ -43,10 +43,10 @@ Organisation_Details:
 };
 Selected_Customer:
 {
-  Customer_Name = "${CUSTOMER_NAME:-Not Applicable (CN)}";
-  Customer_Address = "${CUSTOMER_ADDRESS:-Not Applicable (CA)}";
-  Contact_Name = "${CUSTOMER_CONTACT:-Not Applicable (CCN)}";
-  Contact_Phone = "${CUSTOMER_PHONE:-Not Applicable (CP)}";
+  Customer_Name = "${CUSTOMER_NAME}";
+  Customer_Address = "${CUSTOMER_ADDRESS}";
+  Contact_Name = "${CUSTOMER_CONTACT}";
+  Contact_Phone = "${CUSTOMER_PHONE}";
 };
 EOF
 say "nwipe.conf written for ${BUSINESS_NAME:-?} (system serial $SERIAL)"

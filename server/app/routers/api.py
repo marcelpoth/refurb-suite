@@ -258,10 +258,10 @@ def wipe_config_sh():
         "BUSINESS_CONTACT": s.company_contact,
         "BUSINESS_PHONE": s.company_phone,
         "OPERATOR_NAME": s.operator_name,
-        "CUSTOMER_NAME": s.customer_name or s.company_name,
-        "CUSTOMER_ADDRESS": s.customer_address or s.company_address,
-        "CUSTOMER_CONTACT": s.customer_contact or s.company_contact,
-        "CUSTOMER_PHONE": s.customer_phone or s.company_phone,
+        "CUSTOMER_NAME": s.customer_name,
+        "CUSTOMER_ADDRESS": s.customer_address,
+        "CUSTOMER_CONTACT": s.customer_contact,
+        "CUSTOMER_PHONE": s.customer_phone,
     }
     # libconfig strings: escape backslash and double quote; values are written verbatim into nwipe.conf
     lines = [f"{k}={_sh_quote(v.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34)))}" for k, v in vals.items()]

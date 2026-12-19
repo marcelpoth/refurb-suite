@@ -30,7 +30,7 @@ here has touched real hardware yet. These are the steps that need you, your netw
 
 Fill in `COMPANY_ADDRESS`, `COMPANY_CONTACT`, `COMPANY_PHONE` and `OPERATOR_NAME` in `.env` (TrueNAS: re-render and
 paste the YAML once, see docs/truenas.md "Updating"). ShredOS prints them under "Organisation Performing The Disk
-Erasure" on every PDF; the customer block repeats the company unless `REFURB_CUSTOMER_*` is set. Certificate times are
+Erasure" on every PDF; the customer block is left empty unless `REFURB_CUSTOMER_*` is set. Certificate times are
 local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the clock, which ShredOS otherwise runs in UTC.
 
 ## For the shop link

@@ -4,7 +4,7 @@ set base http://__SERVER_IP__:__HTTP_PORT__
 set api http://__SERVER_IP__:8000
 set alpine_ver __ALPINE_VERSION__
 set shredos_common console=tty3 loglevel=3 shredos_post_wipe="${base}/scripts/post-wipe.sh ${api}"
-set alpine_common ip=dhcp modules=loop,squashfs,sd-mod,usb-storage,simpledrm alpine_repo=${base}/alpine-mirror/v${alpine_ver}/main modloop=${base}/alpine/modloop-lts apkovl=${base}/alpine/refurb.apkovl.tar.gz refurb_server=${api} console=tty0
+set alpine_common ip=dhcp modules=loop,squashfs,sd-mod,usb-storage,simpledrm alpine_repo=${base}/alpine-mirror/v${alpine_ver}/main modloop=${base}/alpine/modloop-lts apkovl=${base}/alpine/refurb.apkovl.tar.gz refurb_server=${api} console=tty0 fbcon=nodefer
 
 :start
 menu Refurb bench  --  ${manufacturer} ${product}  [${mac}]  ${ip}
@@ -60,7 +60,7 @@ initrd ${base}/alpine/initramfs-lts || goto failed
 boot || goto failed
 
 :debug
-kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=shell earlycon=efifb,keep loglevel=8 ignore_loglevel debug_init || goto failed
+kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=shell earlycon=efifb keep_bootcon fbcon=nodefer ignore_loglevel debug_init || goto failed
 initrd ${base}/alpine/initramfs-lts || goto failed
 boot || goto failed
 

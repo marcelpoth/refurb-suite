@@ -104,8 +104,12 @@ class Device(Base, JsonMixin):
 
     @property
     def title(self) -> str:
-        parts = [self.manufacturer, self.model or self.product_name]
-        return " ".join(p for p in parts if p) or self.asset_tag
+        from .services.devices import clean_manufacturer  # local import: services import models
+        vendor = clean_manufacturer(self.manufacturer) or ""
+        model = self.model or self.product_name or ""
+        if vendor and model.lower().startswith(vendor.lower()):
+            vendor = ""
+        return " ".join(p for p in (vendor, model) if p) or self.asset_tag
 
 
 class Component(Base, JsonMixin):

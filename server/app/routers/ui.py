@@ -19,6 +19,7 @@ from ..services import grading, medusa, pipeline, wipe_import
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
+templates.env.filters.update(short_cpu=devsvc.short_cpu, clean_vendor=devsvc.clean_manufacturer)
 templates.env.globals.update(STATUSES=STATUSES, GRADES=GRADES, WINDOWS_PLANS=WINDOWS_PLANS, settings=settings,
                              medusa_enabled=medusa.enabled, PLAN_TITLES=pipeline.PLAN_TITLES)
 

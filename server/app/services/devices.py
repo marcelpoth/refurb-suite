@@ -89,6 +89,36 @@ def find_component_by_serial(db: Session, serial: str) -> Component | None:
     return db.scalar(select(Component).where(func.lower(Component.serial) == serial.lower()).order_by(Component.id.desc()))
 
 
+_VENDOR_MAP = {"hewlett-packard": "HP", "hp inc.": "HP", "hp": "HP", "lenovo": "Lenovo", "dell inc.": "Dell", "dell": "Dell",
+               "asustek computer inc.": "ASUS", "asustek": "ASUS", "micro-star international co., ltd.": "MSI",
+               "msi": "MSI", "acer": "Acer", "apple inc.": "Apple", "fujitsu": "Fujitsu", "fujitsu client computing limited": "Fujitsu",
+               "toshiba": "Toshiba", "dynabook inc.": "Dynabook", "samsung electronics co., ltd.": "Samsung", "microsoft corporation": "Microsoft",
+               "gigabyte technology co., ltd.": "Gigabyte", "intel corporation": "Intel", "intel(r) client systems": "Intel",
+               "google": "Google", "framework": "Framework", "system76": "System76", "razer": "Razer", "lg electronics": "LG",
+               "huawei": "Huawei", "xiaomi": "Xiaomi", "medion": "Medion", "packard bell": "Packard Bell", "sony corporation": "Sony"}
+
+
+def clean_manufacturer(raw: str | None) -> str | None:
+    """'Dell Inc.' -> 'Dell', 'LENOVO' -> 'Lenovo', 'Hewlett-Packard' -> 'HP': what goes on labels and in the shop."""
+    if not raw:
+        return raw
+    key = raw.strip().lower()
+    if key in _VENDOR_MAP:
+        return _VENDOR_MAP[key]
+    cleaned = re.sub(r"\s*,?\s*\b(inc\.?|corporation|corp\.?|co\.?,?\s*ltd\.?|ltd\.?|limited|gmbh|llc|s\.a\.|ag|computer inc\.?)\s*$", "", raw.strip(), flags=re.I).strip(" ,")
+    return (cleaned.title() if cleaned.isupper() else cleaned) or raw
+
+
+def short_cpu(raw: str | None) -> str:
+    """'Intel(R) Core(TM) i5-10505 CPU @ 3.20GHz' -> 'i5-10505'; 'AMD Ryzen 5 PRO 4650U with Radeon Graphics' -> 'Ryzen 5 PRO 4650U'."""
+    if not raw:
+        return ""
+    s = re.sub(r"\((R|TM|C)\)", "", raw, flags=re.I)
+    s = re.sub(r"\b(\d+(?:st|nd|rd|th) Gen|CPU|Processor|Genuine|Intel|AMD|Core|\d+-Core|Mobile|Technology|Dual|Quad|Hexa|Octa)\b", " ", s, flags=re.I)
+    s = re.sub(r"@\s*[\d.]+\s*GHz|\bwith\s+Radeon.*$|\bw/\s*.*$|[\d.]+\s*GHz", " ", s, flags=re.I)
+    return re.sub(r"\s+", " ", s).strip(" -,") or raw.strip()
+
+
 def apply_inventory(db: Session, report: InventoryReport, actor: str = "agent") -> tuple[Device, bool]:
     """Create or update a device from an agent report. Returns (device, created)."""
     dev = find(db, report.asset_tag, report.serial)
@@ -101,7 +131,7 @@ def apply_inventory(db: Session, report: InventoryReport, actor: str = "agent") 
                   "has_tpm2", "secure_boot", "win11_capable"):
         value = getattr(report, field)
         if value is not None:
-            setattr(dev, field, value)
+            setattr(dev, field, clean_manufacturer(value) if field == "manufacturer" else value)
     if report.serial and not dev.serial:
         dev.serial = clean_serial(report.serial)
 

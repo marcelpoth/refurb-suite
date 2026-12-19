@@ -2,19 +2,30 @@
 <html lang="sv"><head><meta charset="utf-8"><title>Labels</title>
 <style>
 @page { margin: 4mm; }
-body { font-family: system-ui, sans-serif; margin: 0; }
+body { font-family: system-ui, "Segoe UI", Arial, sans-serif; margin: 0; }
 .sheet { display: flex; flex-wrap: wrap; gap: 3mm; padding: 4mm; }
-.label { width: 50mm; height: 25mm; border: 0.2mm dashed #999; display: flex; align-items: center; gap: 2mm; padding: 1.5mm; box-sizing: border-box; page-break-inside: avoid; }
-.label svg { height: 21mm; width: 21mm; }
-.t { font-size: 4.2mm; font-weight: 700; letter-spacing: 0.2mm; white-space: nowrap; }
-.m { font-size: 2.6mm; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24mm; }
-.c { font-size: 2.2mm; color: #666; }
+.label { width: 50mm; height: 25mm; border: 0.2mm dashed #999; display: flex; align-items: center; gap: 1.5mm; padding: 1.5mm 1.5mm 1.5mm 1.2mm;
+         box-sizing: border-box; page-break-inside: avoid; overflow: hidden; color: #000; }
+.label svg { height: 20mm; width: 20mm; flex: none; }
+.txt { width: 26mm; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 0.5mm; line-height: 1.15; }
+.t { font-size: 4.6mm; font-weight: 800; letter-spacing: 0.15mm; white-space: nowrap; }
+.m { font-size: 2.6mm; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.s { font-size: 2.3mm; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.k { font-size: 2.05mm; letter-spacing: -0.02mm; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.c { font-size: 2mm; color: #555; white-space: nowrap; }
 .bar { padding: 8px; background: #eee; font-size: 14px; }
 @media print { .bar { display: none; } .label { border-color: transparent; } }
 </style></head><body>
 <div class="bar">Label size 50 × 25 mm. <button onclick="print()">Print</button> <a href="/">Back</a></div>
 <div class="sheet">
 {% for dev, svg in items %}
-<div class="label">{{ svg|safe }}<div><div class="t">{{ dev.asset_tag }}</div><div class="m">{{ dev.title }}</div><div class="c">{{ settings.company_name }}</div></div></div>
+<div class="label">{{ svg|safe }}<div class="txt">
+  <div class="t">{{ dev.asset_tag }}</div>
+  <div class="m">{{ dev.title }}</div>
+  {% if dev.serial %}<div class="s">S/N {{ dev.serial }}</div>{% endif %}
+  {% set specs = [dev.cpu|short_cpu, (dev.ram_total_mb // 1024 ~ ' GB') if dev.ram_total_mb else '', (dev.storage_summary or '').split(',')[0].split(' ')[0:2] | join(' ')] | reject('equalto', '') | list %}
+  {% if specs %}<div class="k">{{ specs | join(' · ') }}</div>{% endif %}
+  <div class="c">{{ settings.company_name }}</div>
+</div></div>
 {% endfor %}
 </div></body></html>

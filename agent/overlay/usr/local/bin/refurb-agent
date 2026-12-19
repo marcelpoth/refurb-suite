@@ -254,12 +254,30 @@ def secure_boot() -> bool | None:
 
 
 def tpm2() -> bool | None:
-    if not os.path.isdir("/sys/class/tpm/tpm0"):
-        return False
-    major = read("/sys/class/tpm/tpm0/tpm_version_major")
-    if major:
-        return major == "2"
-    return "2.0" in read("/sys/class/tpm/tpm0/device/description")
+    for d in sorted(glob.glob("/sys/class/tpm/tpm*")):
+        major = read(f"{d}/tpm_version_major")
+        if major:
+            return major == "2"
+        if "2.0" in read(f"{d}/device/description"):
+            return True
+    # no TPM driver bound (module missing, firmware TPM not exposed yet): ask the SMBIOS "TPM Device" record instead
+    out = sh("dmidecode -t 43", timeout=20)
+    if "Specification Version:" in out:
+        return "Specification Version: 2." in out
+    return None  # unknown rather than "no TPM"
+
+
+def prepare_hardware() -> dict:
+    """Load storage/TPM drivers udev may not have reached yet and wait for the disks to settle.
+    Dell/HP/Lenovo ship Intel VMD ("RAID On") enabled: without the vmd driver the NVMe drive is invisible."""
+    sh("modprobe -a vmd nvme ahci sd_mod uas tpm_crb tpm_tis coretemp k10temp 2>/dev/null", timeout=60)
+    sh("udevadm trigger --action=add 2>/dev/null; udevadm settle --timeout=30 2>/dev/null", timeout=60)
+    vmd = "Volume Management Device" in sh("lspci", timeout=20)
+    for _ in range(10):  # a drive behind VMD can take a few seconds to show up
+        if sh("lsblk -dn -o NAME,TYPE 2>/dev/null | grep -v -E '^(loop|zram|ram|sr)' | grep -c disk").strip() not in ("", "0"):
+            break
+        time.sleep(2)
+    return {"vmd": vmd}
 
 
 def nics() -> list[dict]:
@@ -469,8 +487,10 @@ def main() -> int:
         say("server not reachable; dropping to shell")
         return 1
 
-    sh("sensors-detect --auto >/dev/null 2>&1; modprobe coretemp; modprobe k10temp", timeout=60)
+    sh("sensors-detect --auto >/dev/null 2>&1", timeout=60)
+    hw_flags = prepare_hardware()
     report = collect_inventory()
+    report["hardware"].update(hw_flags)
     say(f"{report['manufacturer']} {report['model']}  S/N {report['serial']}  {report['cpu']}  {report['ram_total_mb'] // 1024} GB  "
         f"{len([c for c in report['components'] if c['kind'] == 'disk'])} disk(s)  battery {report['battery'] and report['battery'].get('health_percent')}%")
     res = api("POST", "/api/ingest/inventory", report)

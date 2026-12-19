@@ -35,4 +35,5 @@ def device_dict(dev: Device, full: bool = False) -> dict:
                        "finished_at": t.finished_at, "created_at": t.created_at, "results": t.results} for t in dev.tests]
         d["events"] = [{"from": e.from_status, "to": e.to_status, "note": e.note, "actor": e.actor, "at": e.at}
                        for e in dev.events]
+        d["hardware"] = dev.hardware  # raw agent report, for troubleshooting
     return d

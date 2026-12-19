@@ -60,3 +60,8 @@ here has touched real hardware yet. These are the steps that need you, your netw
 | UEFI machine ignores network entry | Secure Boot on | Turn it off |
 | Alpine: "no apkovl" or packages fail | Overlay not built / `SERVER_IP` changed | `python3 agent/build-overlay.py`, check `netboot/http/alpine/` |
 | Windows Setup: "no drives" | VMD/RAID mode or missing WinPE storage driver | AHCI in firmware; add vendor WinPE pack and rebuild |
+| UEFI: kernel and initrd load, then black screen or "VFS: Unable to mount root fs" | iPXE on UEFI hands *every* image in memory (chained scripts included) to Linux as initrd | Every menu entry runs `imgfree` first (fixed 2026-12-19); keep that if you write your own entries |
+| UEFI: Alpine entries show nothing after "EFI stub: Measured initrd" | Alpine's console driver is a module; nothing is drawn until it loads | Normal for a few seconds; the "early console" entry under Tools shows the whole boot |
+| `http://server:8088/` gives 403 | Files not world-readable (dataset preset) | `chmod -R a+rX netboot data`; on TrueNAS the init container does this on every start |
+| Inventory shows no disks on a Dell/HP/Lenovo | Intel VMD ("RAID On") hides the NVMe | Agent now loads the vmd driver; if still empty, set SATA mode to AHCI/NVMe in the BIOS |
+| Inventory says no TPM on a machine that has one | TPM driver not bound | Agent now falls back to the SMBIOS TPM record; re-run Inventory |

@@ -15,8 +15,8 @@
    stopping at the language page.
 4. Setup installs, injects the model's driver pack, names the PC after the asset tag, and reboots into **audit mode**.
 5. In audit mode the unattend runs one command: download `http://SERVER_IP:HTTP_PORT/windows/audit.ps1` and run it. The script
-   installs every Windows Update (software and drivers, rebooting via RunOnce as needed), sets your company as OEM in
-   Settings → About, collects the battery report and activation state, posts `sealed` to the API, and runs
+   installs every Windows Update (software and drivers, rebooting via RunOnce as needed), leaves Windows unbranded
+   (no OEM or support details), collects the battery report and activation state, posts `sealed` to the API, and runs
    `sysprep /oobe /shutdown`. The device becomes `os_installed`.
 6. The customer powers on into the normal Windows first-run experience with Swedish locale preselected.
 
@@ -68,4 +68,5 @@ Not legal advice: check the current Microsoft refurbisher terms for Sweden befor
 Windows refuses an unattend file whose RunSynchronous `Path` is longer than 259 characters ("could not parse or process
 the unattend answer file for pass [auditUser]"). The command in the auditUser pass therefore only downloads `audit.ps1`
 from the file server and starts it with the API address; the script reads the machine's BIOS serial, asks
-`/api/deploy/plan?serial=` for its asset tag, company and support URL, and takes it from there.
+`/api/deploy/plan?serial=` for its asset tag, and takes it from there. The installed Windows gets no OEM or
+support branding; it is left vanilla for the customer.

@@ -1,7 +1,7 @@
 <#
   Runs in Windows audit mode after Setup (downloaded by the unattend RunSynchronous command).
   1. Windows Update until nothing is left (drivers included), surviving reboots via RunOnce
-  2. OEM info in Settings > About, battery report, activation status
+  2. Battery report, activation status (no branding: Windows stays vanilla)
   3. Report to the inventory server
   4. sysprep /oobe /shutdown so the customer gets a fresh out-of-box experience
   Served from netboot/http/windows/audit.ps1 (copy there from windows/audit/ after editing).
@@ -50,12 +50,7 @@ Get-Process sysprep -ErrorAction SilentlyContinue | Stop-Process -Force
 $deadline = (Get-Date).AddMinutes(5)
 while ((Get-Date) -lt $deadline) { try { Invoke-WebRequest 'https://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 5 | Out-Null; break } catch { Start-Sleep 5 } }
 
-# OEM information (Settings > System > About)
-$oem = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation'
-New-Item $oem -Force | Out-Null
-Set-ItemProperty $oem Manufacturer $Company
-if ($SupportUrl) { Set-ItemProperty $oem SupportURL $SupportUrl }
-if ($Model) { Set-ItemProperty $oem Model $Model }
+# No OEM/support branding: the customer gets a vanilla Windows (Settings > About shows only what the firmware says).
 
 # Windows Update via the agent COM API: software + drivers, loop until clean, reboot when required
 $installed = 0; $needReboot = $false

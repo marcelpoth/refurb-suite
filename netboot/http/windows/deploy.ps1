@@ -135,7 +135,7 @@ $auditCmd = "powershell -nop -ep Bypass -c `"md C:\Refurb -Force|Out-Null;1..90|
 if ($auditCmd.Length -gt 259) { Say "audit command is $($auditCmd.Length) characters, Windows allows 259" Red }
 $xml = $xml.Replace('__DISK_CONFIGURATION__', $diskConfig).Replace('__INSTALL_TO__', $installTo).Replace('__IMAGE_SELECT__', $imageSelect)
 $xml = $xml.Replace('__PRODUCT_KEY__', $keyXml).Replace('__DRIVER_PATHS__', $driverXml).Replace('__HOSTNAME__', $plan.hostname)
-$xml = $xml.Replace('__LOCALE__', $plan.locale).Replace('__UI_LANGUAGE__', $uiLang).Replace('__TIMEZONE__', $plan.timezone).Replace('__COMPANY__', [System.Security.SecurityElement]::Escape($plan.company_name))
+$xml = $xml.Replace('__LOCALE__', $plan.locale).Replace('__UI_LANGUAGE__', $uiLang).Replace('__TIMEZONE__', $plan.timezone)
 $xml = $xml.Replace('__AUDIT_COMMAND__', $auditCmd)
 Set-Content X:\unattend.xml $xml -Encoding UTF8
 Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'setup_started'; edition = $plan.edition; details = @{ disk = $disk.FriendlyName; uefi = $uefi; drivers = $driverPath } }

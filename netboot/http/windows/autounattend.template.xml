@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Filled in by deploy.ps1 inside WinPE. Placeholders: __DISK_CONFIGURATION__ __INSTALL_TO__ __IMAGE_SELECT__
-     __PRODUCT_KEY__ __DRIVER_PATHS__ __HOSTNAME__ __LOCALE__ __UI_LANGUAGE__ __TIMEZONE__ __COMPANY__ __AUDIT_COMMAND__ -->
+     __PRODUCT_KEY__ __DRIVER_PATHS__ __HOSTNAME__ __LOCALE__ __UI_LANGUAGE__ __TIMEZONE__ __AUDIT_COMMAND__ -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend">
   <settings pass="windowsPE">
     <component name="Microsoft-Windows-International-Core-WinPE" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
@@ -19,7 +19,6 @@
       </OSImage></ImageInstall>
       <UserData>
         <AcceptEula>true</AcceptEula>
-        <Organization>__COMPANY__</Organization>
         __PRODUCT_KEY__
       </UserData>
       <RunSynchronous>
@@ -33,7 +32,6 @@
     <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
       <ComputerName>__HOSTNAME__</ComputerName>
       <TimeZone>__TIMEZONE__</TimeZone>
-      <OEMInformation><Manufacturer>__COMPANY__</Manufacturer></OEMInformation>
     </component>
     <component name="Microsoft-Windows-Deployment" processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
       <RunSynchronous>

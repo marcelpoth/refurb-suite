@@ -45,4 +45,15 @@ for dir in / /exported /tmp /root; do
   done
 done
 say "done: $count uploaded, $fail failed"
-[ "$fail" -eq 0 ] && [ "$count" -gt 0 ]
+ok=1; [ "$fail" -eq 0 ] && [ "$count" -gt 0 ] || ok=0
+
+# Pipeline: tell the server the wipe stage finished. If more stages follow it answers "reboot".
+if [ "$ok" = 1 ]; then body="{\"serial\":\"$SERIAL\",\"stage\":\"wipe\",\"ok\":true}"
+else body="{\"serial\":\"$SERIAL\",\"stage\":\"wipe\",\"ok\":false,\"reason\":\"$count uploaded, $fail failed\"}"; fi
+resp="$(wget -q -O - --post-data="$body" --header="Content-Type: application/json" \
+  ${TOKEN:+--header="X-Agent-Token: $TOKEN"} "$API/api/plan/advance" 2>>"$LOG")"
+say "pipeline: ${resp:-no answer}"
+case "$resp" in
+  *'"next":"reboot"'*|*'"next": "reboot"'*) say "pipeline continues: rebooting"; sync; sleep 2; reboot -f ;;
+esac
+[ "$ok" = 1 ]

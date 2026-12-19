@@ -4,6 +4,7 @@ from fastapi import Header, HTTPException
 
 from ..config import settings
 from ..models import Device
+from ..services import pipeline
 
 
 def require_agent_token(x_agent_token: str | None = Header(default=None)) -> None:
@@ -36,4 +37,5 @@ def device_dict(dev: Device, full: bool = False) -> dict:
         d["events"] = [{"from": e.from_status, "to": e.to_status, "note": e.note, "actor": e.actor, "at": e.at}
                        for e in dev.events]
         d["hardware"] = dev.hardware  # raw agent report, for troubleshooting
+        d["plan"] = pipeline.summary(dev)
     return d

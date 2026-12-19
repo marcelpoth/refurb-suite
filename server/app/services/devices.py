@@ -30,9 +30,14 @@ def next_asset_tag(db: Session) -> str:
         counter = Counter(name="asset_tag", value=0)
         db.add(counter)
         db.flush()
-    counter.value += 1
+    # Tags can also be given by hand (printed labels): skip any number that is already taken.
+    while True:
+        counter.value += 1
+        tag = f"{settings.asset_prefix}-{counter.value:05d}"
+        if db.scalar(select(Device.id).where(Device.asset_tag == tag)) is None:
+            break
     db.flush()
-    return f"{settings.asset_prefix}-{counter.value:05d}"
+    return tag
 
 
 def normalise_tag(tag: str) -> str:

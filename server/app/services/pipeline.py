@@ -1,0 +1,124 @@
+"""Bench pipeline: a per-device sequence of boot stages that runs without anyone touching the menu.
+
+The iPXE menu asks  GET /api/boot/next?serial=...  on every boot. While a device has an active plan the
+answer is a tiny iPXE script that sets ${plan_stage} (a label in boot.ipxe) and the menu jumps there
+instead of showing itself. Each stage reports back through  POST /api/plan/advance  and reboots when the
+server says there is more to do, or powers off when the plan is finished or halted.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+from sqlalchemy.orm import Session
+
+from ..models import Device, utcnow
+
+PLANS: dict[str, list[str]] = {
+    "standard": ["inventory", "wipe", "burnin", "functional"],
+    "standard_windows": ["inventory", "wipe", "burnin", "functional", "windows"],
+    "test_only": ["inventory", "burnin", "functional"],
+    "wipe_test": ["inventory", "wipe", "burnin"],
+}
+PLAN_TITLES = {
+    "standard": "Inventory → wipe → burn-in → functional test",
+    "standard_windows": "Inventory → wipe → burn-in → functional test → Windows 11",
+    "test_only": "Inventory → burn-in → functional test (no wipe)",
+    "wipe_test": "Inventory → wipe → burn-in (no human needed)",
+}
+STAGE_TITLES = {"inventory": "Inventory", "wipe": "Wipe (ShredOS)", "burnin": "Burn-in", "functional": "Functional test",
+                "windows": "Windows install"}
+# Which boot.ipxe label runs a stage, and the kernel options the Alpine agent needs to know it is in a plan.
+STAGE_LABELS = {"inventory": "inventory", "wipe": "shredos_plan", "burnin": "burnin", "functional": "functional",
+                "windows": "windows"}
+
+
+def get(dev: Device) -> dict | None:
+    return json.loads(dev.plan_json) if dev.plan_json else None
+
+
+def _save(dev: Device, plan: dict | None) -> None:
+    dev.plan_json = json.dumps(plan) if plan else None
+
+
+def start(db: Session, dev: Device, name: str) -> dict:
+    if name not in PLANS:
+        raise ValueError(f"unknown plan '{name}'; choose one of {', '.join(PLANS)}")
+    plan = {"name": name, "stages": list(PLANS[name]), "done": [], "state": "active", "halt_reason": None,
+            "started_at": utcnow().isoformat(timespec="seconds"), "updated_at": utcnow().isoformat(timespec="seconds")}
+    _save(dev, plan)
+    db.flush()
+    return plan
+
+
+def cancel(db: Session, dev: Device) -> None:
+    _save(dev, None)
+    db.flush()
+
+
+def current_stage(dev: Device) -> str | None:
+    plan = get(dev)
+    if not plan or plan["state"] != "active":
+        return None
+    for s in plan["stages"]:
+        if s not in plan["done"]:
+            return s
+    return None
+
+
+def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None = None) -> dict:
+    """A stage finished. Returns {"next": "reboot"|"poweroff", "stage": <next stage or None>, "state": ...}."""
+    plan = get(dev)
+    if not plan or plan["state"] != "active":
+        return {"next": "poweroff", "stage": None, "state": plan["state"] if plan else "none"}
+    cur = current_stage(dev)
+    if stage != cur:
+        # A stage we did not ask for (someone ran it by hand): record nothing, keep the plan where it is.
+        return {"next": "poweroff", "stage": cur, "state": "active", "note": f"expected stage {cur}, got {stage}"}
+    plan["updated_at"] = utcnow().isoformat(timespec="seconds")
+    if not ok:
+        plan["state"] = "halted"
+        plan["halt_reason"] = f"{STAGE_TITLES.get(stage, stage)} failed" + (f": {reason}" if reason else "")
+        _save(dev, plan)
+        db.flush()
+        return {"next": "poweroff", "stage": None, "state": "halted", "reason": plan["halt_reason"]}
+    plan["done"].append(stage)
+    if len(plan["done"]) >= len(plan["stages"]):
+        plan["state"] = "done"
+        _save(dev, plan)
+        db.flush()
+        return {"next": "poweroff", "stage": None, "state": "done"}
+    _save(dev, plan)
+    db.flush()
+    nxt = current_stage(dev)
+    return {"next": "reboot", "stage": nxt, "state": "active"}
+
+
+def halt(db: Session, dev: Device, reason: str) -> None:
+    plan = get(dev)
+    if plan and plan["state"] == "active":
+        plan["state"] = "halted"
+        plan["halt_reason"] = reason
+        plan["updated_at"] = utcnow().isoformat(timespec="seconds")
+        _save(dev, plan)
+        db.flush()
+
+
+def boot_script(dev: Device | None) -> str:
+    """The iPXE snippet the menu chains on every boot."""
+    stage = current_stage(dev) if dev else None
+    if not stage:
+        return "#!ipxe\nexit\n"
+    opts = "refurb_plan=1" if stage in ("inventory", "burnin", "functional") else ""
+    return (f"#!ipxe\necho Pipeline {get(dev)['name']} for {dev.asset_tag}: next stage is {STAGE_TITLES[stage]}\n"
+            f"set plan_stage {STAGE_LABELS[stage]}\nset plan_opts {opts}\n")
+
+
+def summary(dev: Device) -> dict | None:
+    plan = get(dev)
+    if not plan:
+        return None
+    cur = current_stage(dev)
+    return {**plan, "title": PLAN_TITLES.get(plan["name"], plan["name"]), "current": cur,
+            "steps": [{"id": s, "title": STAGE_TITLES.get(s, s),
+                       "state": "done" if s in plan["done"] else "current" if s == cur else "pending"} for s in plan["stages"]]}

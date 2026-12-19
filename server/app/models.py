@@ -81,6 +81,7 @@ class Device(Base, JsonMixin):
     windows_activation: Mapped[str | None] = mapped_column(String(64))
 
     hardware_json: Mapped[str | None] = mapped_column(Text)        # full raw agent report
+    plan_json: Mapped[str | None] = mapped_column(Text)            # bench pipeline state (services/pipeline.py)
     medusa_product_id: Mapped[str | None] = mapped_column(String(64))
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

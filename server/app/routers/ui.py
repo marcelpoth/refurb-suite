@@ -15,12 +15,12 @@ from ..config import settings
 from ..db import get_db
 from ..models import GRADES, STATUSES, WINDOWS_PLANS, Device, Photo, WipeRecord, utcnow
 from ..services import devices as devsvc
-from ..services import grading, medusa, wipe_import
+from ..services import grading, medusa, pipeline, wipe_import
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
 templates.env.globals.update(STATUSES=STATUSES, GRADES=GRADES, WINDOWS_PLANS=WINDOWS_PLANS, settings=settings,
-                             medusa_enabled=medusa.enabled)
+                             medusa_enabled=medusa.enabled, PLAN_TITLES=pipeline.PLAN_TITLES)
 
 
 def render(request: Request, name: str, **ctx) -> HTMLResponse:
@@ -105,8 +105,24 @@ def new_device(db: Session = Depends(get_db), asset_tag: str = Form(""), serial:
 def device_page(tag: str, request: Request, db: Session = Depends(get_db)):
     dev = _dev_or_404(db, tag)
     reasons = grading.refresh_suggestion(dev)
-    return render(request, "device.html", dev=dev, grade_reasons=reasons,
+    return render(request, "device.html", dev=dev, grade_reasons=reasons, plan=pipeline.summary(dev),
                   qr=qr_svg(f"{settings.base_url}/go?tag={dev.asset_tag}", scale=3))
+
+
+@router.post("/devices/{tag}/plan")
+def ui_set_plan(tag: str, db: Session = Depends(get_db), plan: str = Form(...)):
+    dev = _dev_or_404(db, tag)
+    if plan == "cancel":
+        pipeline.cancel(db, dev)
+        msg = "Pipeline+cancelled"
+    else:
+        try:
+            pipeline.start(db, dev, plan)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        msg = "Pipeline+queued+for+the+next+network+boot"
+    db.commit()
+    return RedirectResponse(f"/devices/{dev.asset_tag}?flash={msg}", status_code=303)
 
 
 @router.post("/devices/{tag}/edit")

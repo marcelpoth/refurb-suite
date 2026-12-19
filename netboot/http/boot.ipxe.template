@@ -6,8 +6,20 @@ set alpine_ver __ALPINE_VERSION__
 set shredos_common console=tty3 loglevel=3 shredos_post_wipe="${base}/scripts/post-wipe.sh ${api}"
 set alpine_common ip=dhcp modules=loop,squashfs,sd-mod,usb-storage,simpledrm alpine_repo=${base}/alpine-mirror/v${alpine_ver}/main modloop=${base}/alpine/modloop-lts apkovl=${base}/alpine/refurb.apkovl.tar.gz refurb_server=${api} console=tty0 fbcon=nodefer
 
+:auto
+# Pipeline check: if the server has a pending stage for this machine (by system serial), jump straight to it.
+clear plan_stage
+clear plan_opts
+chain --autofree ${api}/api/boot/next?serial=${serial:uristring} ||
+isset ${plan_stage} && goto ${plan_stage} ||
+
 :start
-menu Refurb bench  --  ${manufacturer} ${product}  [${mac}]  ${ip}
+menu Refurb bench  --  ${manufacturer} ${product}  S/N ${serial}  [${mac}]  ${ip}
+item --gap -- Pipeline (automatic: every stage runs after a reboot, no menu needed)
+item plan_standard  Inventory -> wipe -> burn-in -> functional test
+item plan_windows   Inventory -> wipe -> burn-in -> functional test -> Windows 11 install
+item plan_wipetest  Inventory -> wipe -> burn-in (nobody needed at the machine)
+item plan_cancel    Cancel this machine's pipeline
 item --gap -- Wipe (ShredOS)
 item shredos        ShredOS, interactive: pick drives and method
 item shredos_auto   ShredOS AUTONUKE: zero-fill EVERY drive, upload certificate, power off
@@ -40,6 +52,35 @@ prompt --key y --timeout 10000 Press Y within 10 s to continue, anything else to
 kernel ${base}/shredos/shredos ${shredos_common} nwipe_options="--autonuke --nowait --method=zero --verify=last --noblank --nousb --autopoweroff" || goto failed
 boot || goto failed
 
+# Pipeline wipe stage: same as AUTONUKE but no prompt (the pipeline was confirmed when it was started).
+# The post-wipe hook reports to the server and reboots when more stages follow.
+:shredos_plan
+imgfree
+kernel ${base}/shredos/shredos ${shredos_common} nwipe_options="--autonuke --nowait --method=zero --verify=last --noblank --nousb --autopoweroff" || goto failed
+boot || goto failed
+
+:plan_standard
+set plan_name standard
+goto plan_start
+:plan_windows
+set plan_name standard_windows
+goto plan_start
+:plan_wipetest
+set plan_name wipe_test
+goto plan_start
+:plan_start
+echo
+echo WARNING: the pipeline erases every drive in this machine without further questions.
+prompt --key y --timeout 10000 Press Y within 10 s to start the pipeline, anything else to go back... || goto start
+clear plan_stage
+clear plan_opts
+chain --autofree ${api}/api/boot/start?serial=${serial:uristring}&plan=${plan_name} || goto failed
+isset ${plan_stage} && goto ${plan_stage} || goto failed
+:plan_cancel
+chain --autofree ${api}/api/boot/cancel?serial=${serial:uristring} ||
+prompt Press any key to return to the menu
+goto start
+
 :inventory
 set mode inventory
 goto alpine
@@ -58,7 +99,7 @@ goto alpine
 
 :alpine
 imgfree
-kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=${mode} || goto failed
+kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=${mode} ${plan_opts} || goto failed
 initrd ${base}/alpine/initramfs-lts || goto failed
 boot || goto failed
 

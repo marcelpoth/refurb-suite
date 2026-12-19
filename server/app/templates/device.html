@@ -41,6 +41,20 @@
       {% endif %}
     </div>
     {% if dev.medusa_product_id %}<p><small>Medusa product {{ dev.medusa_product_id }}</small></p>{% endif %}
+    <h2>Pipeline</h2>
+    {% if plan %}
+    <p class="pipeline">
+      {% for s in plan.steps %}<span class="stage {{ s.state }}">{{ '✅' if s.state == 'done' else '▶' if s.state == 'current' else '○' }} {{ s.title }}</span>{% if not loop.last %} → {% endif %}{% endfor %}
+    </p>
+    <p><small>{{ plan.title }} · {{ plan.state }}{% if plan.halt_reason %}: <span class="bad">{{ plan.halt_reason }}</span>{% endif %}
+      · started {{ plan.started_at }}</small></p>
+    {% if plan.state == 'active' %}<p><small>Next network boot of this machine runs <b>{{ plan.steps | selectattr('state', 'equalto', 'current') | map(attribute='title') | first }}</b> without touching the menu.</small></p>{% endif %}
+    {% endif %}
+    <form method="post" action="/devices/{{ dev.asset_tag }}/plan" class="inline">
+      <select name="plan">{% for k, title in PLAN_TITLES.items() %}<option value="{{ k }}">{{ title }}</option>{% endfor %}</select>
+      <button>Queue for next boot</button>
+      {% if plan %}<button name="plan" value="cancel" class="danger">Cancel</button>{% endif %}
+    </form>
   </div>
 </section>
 

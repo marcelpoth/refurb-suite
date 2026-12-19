@@ -105,3 +105,36 @@ def test_bulk_intake_ui(client):
     r = client.post("/devices/new", data={"count": "3", "lot": "lot-x"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/labels?tags=")
     assert len(client.get("/api/devices", params={"lot": "lot-x"}).json()) == 3
+
+
+def test_pipeline_sequence(client):
+    import copy
+
+    # The menu starts a plan for a machine the server has never seen
+    r = client.get("/api/boot/start", params={"serial": "PIPE-1", "plan": "standard"})
+    assert r.status_code == 200 and "set plan_stage inventory" in r.text and "refurb_plan=1" in r.text
+    # inventory stage: agent uploads, then reports the stage
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "PIPE-1"; inv["asset_tag"] = None
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "inventory", "ok": True}).json()
+    assert r == {"next": "reboot", "stage": "wipe", "state": "active"}
+    # next boot goes to ShredOS without the menu
+    assert "set plan_stage shredos_plan" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
+    # a stage reported out of order does not move the plan
+    assert client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "burnin", "ok": True}).json()["stage"] == "wipe"
+    r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "wipe", "ok": True}).json()
+    assert r["next"] == "reboot" and r["stage"] == "burnin"
+    assert "set plan_stage burnin" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
+    # burn-in fails: plan halts, machine powers off, next boot shows the menu
+    r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "burnin", "ok": False, "reason": "2 memory errors"}).json()
+    assert r["next"] == "poweroff" and r["state"] == "halted" and "memory errors" in r["reason"]
+    assert client.get("/api/boot/next", params={"serial": "PIPE-1"}).text.strip() == "#!ipxe\nexit"
+    plan = client.get(f"/api/devices/{tag}").json()["plan"]
+    assert plan["state"] == "halted" and [s["state"] for s in plan["steps"]] == ["done", "done", "pending", "pending"]
+    # queue again from the web app, cancel from the menu
+    assert client.post(f"/api/devices/{tag}/plan", params={"plan": "test_only"}).json()["current"] == "inventory"
+    assert "cancelled" in client.get("/api/boot/cancel", params={"serial": "PIPE-1"}).text
+    assert client.get(f"/api/devices/{tag}").json()["plan"] is None
+    # unknown machine, no plan: plain exit
+    assert client.get("/api/boot/next", params={"serial": "NOBODY"}).text.strip() == "#!ipxe\nexit"
+    assert client.get(f"/devices/{tag}").status_code == 200

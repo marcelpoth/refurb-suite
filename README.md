@@ -46,7 +46,25 @@ book in (QR label) → Wipe (ShredOS) → Inventory + Burn-in + Functional (one 
 
 Each step reports into the inventory on its own; statuses move automatically (received → wiped → inventoried → tested → os_installed), and the operator sets ready/listed/sold. A failing test parks the machine in `needs_repair` and blocks the Windows install until someone overrides.
 
-## Development
+## Pipeline (automatic stage sequence)
+
+Instead of booting the machine once per task, pick a **Pipeline** entry in the menu (or queue one on the
+device page in the web app) and leave the machine alone. Stages run in order across reboots:
+
+| Plan | Stages |
+|---|---|
+| standard | inventory → ShredOS wipe → burn-in → functional test |
+| standard_windows | … → Windows 11 install (needs an OEM key or a purchased key on the device) |
+| wipe_test | inventory → wipe → burn-in (no human needed at the machine) |
+| test_only | inventory → burn-in → functional test |
+
+How it works: the boot menu first asks `GET /api/boot/next?serial=<system serial>`. While the machine has
+an unfinished plan the answer is a small iPXE snippet that jumps straight to the pending stage; otherwise
+the menu appears as usual. Each stage reports to `POST /api/plan/advance` when it is done and reboots if
+more stages follow, or powers off at the end. A failed stage (bad RAM, failed wipe upload, failed functional
+test) **halts** the plan with the reason shown on the device page, and the machine powers off. The machine
+must have PXE first in its boot order, which it already needs for the menu.
+
 
 ```sh
 cd server

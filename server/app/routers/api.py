@@ -5,6 +5,8 @@ import json
 import re
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,7 +15,7 @@ from ..db import get_db
 from ..models import STATUSES, Device, TestRun, WipeRecord, utcnow
 from ..schemas import DeployPlan, DeviceCreate, DeviceUpdate, InventoryReport, StatusChange, TestReport, WindowsStatus
 from ..services import devices as devsvc
-from ..services import grading, medusa, wipe_import
+from ..services import grading, medusa, pipeline, wipe_import
 from .common import device_dict, require_agent_token
 
 router = APIRouter(prefix="/api")
@@ -194,6 +196,8 @@ def ingest_windows(body: WindowsStatus, db: Session = Depends(get_db)):
         devsvc.set_status(db, dev, "os_installed", note=f"Windows 11 {dev.windows_edition or ''} sealed, activation: {body.activation}", actor="winpe")
     elif body.stage == "failed":
         devsvc.set_status(db, dev, "needs_repair", note=f"Windows install failed: {body.details.get('error', '')}", actor="winpe")
+    if body.stage in ("applied", "failed") and pipeline.current_stage(dev) == "windows":
+        pipeline.advance(db, dev, "windows", body.stage == "applied", body.details.get("error") if body.stage == "failed" else None)
     db.commit()
     return {"asset_tag": dev.asset_tag, "status": dev.status}
 
@@ -206,12 +210,8 @@ def _driver_folder(dev: Device) -> str | None:
     return f"{re.sub(r'[^A-Za-z0-9]+', '_', vendor)}/{re.sub(r'[^A-Za-z0-9]+', '_', model)}".strip("_")
 
 
-@agent_router.get("/deploy/plan", response_model=DeployPlan)
-def deploy_plan(serial: str | None = None, asset_tag: str | None = None, force: bool = False,
-                db: Session = Depends(get_db)):
-    dev = devsvc.find(db, asset_tag, serial)
-    if not dev:
-        raise HTTPException(404, "unknown device: run the inventory boot entry first")
+def windows_preflight(dev: Device, force: bool = False) -> tuple[str, bool, str | None]:
+    """Can WinPE install Windows on this device? Returns (plan, proceed, reason)."""
     plan = dev.windows_plan
     if plan == "none" and dev.oem_key_present:
         plan = "oem"
@@ -224,6 +224,98 @@ def deploy_plan(serial: str | None = None, asset_tag: str | None = None, force: 
         proceed, reason = False, f"device status is '{dev.status}'; test it first or pass force=1"
     elif plan == "purchased" and not dev.windows_product_key:
         proceed, reason = False, "plan is 'purchased' but no product key entered"
+    return plan, proceed, reason
+
+
+# ---------------------------------------------------------------- bench pipeline (automatic stage sequence)
+class PlanAdvance(BaseModel):
+    serial: str | None = None
+    asset_tag: str | None = None
+    stage: str
+    ok: bool = True
+    reason: str | None = None
+
+
+@agent_router.get("/boot/next", response_class=PlainTextResponse)
+def boot_next(serial: str = "", db: Session = Depends(get_db)):
+    """Called by boot.ipxe on every boot: an iPXE snippet that jumps to the pending stage, or just exits."""
+    dev = devsvc.get_by_serial(db, serial) if serial else None
+    if dev and pipeline.current_stage(dev) == "windows":
+        _, proceed, reason = windows_preflight(dev)
+        if not proceed:
+            pipeline.halt(db, dev, f"Windows install not possible: {reason}")
+            db.commit()
+    return pipeline.boot_script(dev)
+
+
+@agent_router.get("/boot/start", response_class=PlainTextResponse)
+def boot_start(serial: str, plan: str = "standard", db: Session = Depends(get_db)):
+    """Menu entry: start a pipeline for the machine that is booting, creating its device record if needed."""
+    serial = serial.strip()
+    if not serial:
+        return "#!ipxe\necho This machine reports no system serial; the pipeline cannot track it.\nexit\n"
+    dev = devsvc.get_by_serial(db, serial) or devsvc.create(db, serial=serial, actor="ipxe")
+    try:
+        pipeline.start(db, dev, plan)
+    except ValueError as e:
+        return f"#!ipxe\necho {e}\nexit\n"
+    db.commit()
+    return pipeline.boot_script(dev)
+
+
+@agent_router.get("/boot/cancel", response_class=PlainTextResponse)
+def boot_cancel(serial: str = "", db: Session = Depends(get_db)):
+    dev = devsvc.get_by_serial(db, serial) if serial else None
+    if dev:
+        pipeline.cancel(db, dev)
+        db.commit()
+        return f"#!ipxe\necho Pipeline cancelled for {dev.asset_tag}\nexit\n"
+    return "#!ipxe\necho No device with this serial\nexit\n"
+
+
+@agent_router.post("/plan/advance")
+def plan_advance(body: PlanAdvance, db: Session = Depends(get_db)):
+    """A stage finished (agent or ShredOS hook). Answers whether the machine should reboot or power off."""
+    dev = devsvc.find(db, body.asset_tag, body.serial)
+    if not dev:
+        raise HTTPException(404, "unknown device")
+    res = pipeline.advance(db, dev, body.stage, body.ok, body.reason)
+    db.commit()
+    return res
+
+
+@router.get("/devices/{tag}/plan")
+def get_plan(tag: str, db: Session = Depends(get_db)):
+    dev = devsvc.get_by_tag(db, tag)
+    if not dev:
+        raise HTTPException(404)
+    return pipeline.summary(dev)
+
+
+@router.post("/devices/{tag}/plan")
+def set_plan(tag: str, plan: str = Query(...), db: Session = Depends(get_db)):
+    """Queue a pipeline for the next PXE boot of this device, or plan=cancel to drop it."""
+    dev = devsvc.get_by_tag(db, tag)
+    if not dev:
+        raise HTTPException(404)
+    if plan == "cancel":
+        pipeline.cancel(db, dev)
+    else:
+        try:
+            pipeline.start(db, dev, plan)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    db.commit()
+    return pipeline.summary(dev)
+
+
+@agent_router.get("/deploy/plan", response_model=DeployPlan)
+def deploy_plan(serial: str | None = None, asset_tag: str | None = None, force: bool = False,
+                db: Session = Depends(get_db)):
+    dev = devsvc.find(db, asset_tag, serial)
+    if not dev:
+        raise HTTPException(404, "unknown device: run the inventory boot entry first")
+    plan, proceed, reason = windows_preflight(dev, force)
     edition = dev.windows_edition or (None if plan == "oem" else settings.windows_default_edition)
     db.add(TestRun(device_id=dev.id, kind="windows_plan_requested", status="pass", finished_at=utcnow(),
                    summary=f"WinPE asked for plan: proceed={proceed} {reason or ''}"))

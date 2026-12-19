@@ -60,3 +60,7 @@ pre { background:#f0f2f1; padding:8px; border-radius:6px; overflow:auto; font-si
 .photos { display:flex; gap:6px; flex-wrap:wrap; }
 .photos img { height: 90px; border-radius:6px; border:1px solid var(--line); }
 .viewfinder { width:100%; max-width:480px; border-radius:10px; background:#000; }
+
+.pipeline .stage { white-space: nowrap; }
+.pipeline .stage.current { font-weight: 600; }
+.pipeline .stage.pending { opacity: .6; }

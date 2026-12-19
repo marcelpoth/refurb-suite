@@ -40,6 +40,7 @@ def cmdline() -> dict:
 OPTS = cmdline()
 SERVER = OPTS.get("refurb_server", "http://192.168.1.10:8000").rstrip("/")
 MODE = OPTS.get("refurb_mode", "inventory")
+PLAN = OPTS.get("refurb_plan") == "1"   # part of a server-driven pipeline: report the stage, reboot if more follows
 TOKEN = OPTS.get("refurb_token", "")
 BURNIN_MINUTES = int(OPTS.get("refurb_burnin_minutes", "30"))
 DISK_WRITE_TEST = OPTS.get("refurb_disk_write", "0") == "1"
@@ -469,10 +470,33 @@ def kiosk(report: dict, asset_tag: str) -> None:
         dev = api("GET", f"/api/devices/{asset_tag}", retries=1) or {}
         n = len([t for t in dev.get("tests", []) if t["kind"] == "functional"])
         if n > before:
-            say("functional result saved on server; powering off in 20 s (Ctrl+C on tty2 to stay)")
+            newest = sorted((t for t in dev["tests"] if t["kind"] == "functional"), key=lambda t: t.get("id") or 0)[-1]
+            say(f"functional result saved on server ({newest.get('status')}); closing in 20 s (Ctrl+C on tty2 to stay)")
             time.sleep(20)
             proc.terminate()
-            break
+            return newest.get("status")
+    return None
+
+
+def plan_advance(stage: str, ok: bool, reason: str | None = None) -> str | None:
+    """Tell the server a pipeline stage finished; returns 'reboot' or 'poweroff' (None outside a pipeline)."""
+    if not PLAN:
+        return None
+    r = api("POST", "/api/plan/advance", {"serial": dmi("product_serial"), "stage": stage, "ok": ok, "reason": reason}, retries=5) or {}
+    say(f"pipeline: {r.get('state', '?')}, next stage {r.get('stage') or '-'}, action {r.get('next', '?')}")
+    return r.get("next")
+
+
+def finish(action: str | None) -> int:
+    if action == "reboot":
+        say("pipeline continues after reboot")
+        time.sleep(3)
+        sh("reboot")
+    else:
+        say("done, powering off")
+        time.sleep(3)
+        sh("poweroff")
+    return 0
 
 
 # ----------------------------------------------------------------------------- main
@@ -496,31 +520,37 @@ def main() -> int:
     res = api("POST", "/api/ingest/inventory", report)
     if not res:
         say("inventory upload failed")
+        plan_advance(MODE if MODE in ("inventory", "burnin", "functional") else "inventory", False, "inventory upload failed")
         return 1
     tag = res["asset_tag"]
     say(f"inventory saved as {tag} ({'new device' if res['created'] else 'updated'}), status {res['status']}, suggested grade {res.get('grade_suggested')}")
     json.dump(report, open("/tmp/inventory.json", "w"), indent=1, default=str)
 
+    if MODE == "inventory":
+        return finish(plan_advance("inventory", True))
+
     if MODE in ("burnin", "full"):
         r = burnin(report)
         r["asset_tag"] = tag
         api("POST", "/api/ingest/test", r)
-        if r["status"] == "fail" and MODE == "full":
-            say("burn-in failed; skipping functional test. Power off in 30 s.")
-            time.sleep(30)
-            return 0
+        if r["status"] == "fail":
+            say(f"burn-in FAILED: {r.get('summary')}")
+            if MODE == "full":
+                say("skipping functional test. Power off in 30 s.")
+                time.sleep(30)
+            return finish(plan_advance("burnin", False, r.get("summary")))
+        if MODE == "burnin":
+            return finish(plan_advance("burnin", True))
 
     if MODE in ("functional", "full"):
-        kiosk(report, tag)
+        status = kiosk(report, tag)
+        return finish(plan_advance("functional", status == "pass", None if status == "pass" else f"result {status}"))
 
     if MODE == "shell":
         say("shell mode: inventory uploaded, use tty1/tty2")
         return 0
 
-    say("done, powering off")
-    time.sleep(3)
-    sh("poweroff")
-    return 0
+    return finish(None)
 
 
 if __name__ == "__main__":

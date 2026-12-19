@@ -243,6 +243,21 @@ def unmatched_wipes(db: Session = Depends(get_db)):
              "system_serial": w.system_serial, "created_at": w.created_at, "source": w.source} for w in rows]
 
 
+@router.delete("/wipes/{wipe_id}")
+def delete_wipe(wipe_id: int, db: Session = Depends(get_db)):
+    w = db.get(WipeRecord, wipe_id)
+    if not w:
+        raise HTTPException(404, "wipe record not found")
+    dev = w.device
+    db.delete(w)
+    db.flush()
+    if dev:
+        db.refresh(dev)
+        devsvc.recompute_wipe_status(db, dev)
+    db.commit()
+    return {"deleted": wipe_id}
+
+
 @router.post("/wipes/{wipe_id}/link")
 def link_wipe(wipe_id: int, asset_tag: str = Query(...), component_id: int | None = None, db: Session = Depends(get_db)):
     w = db.get(WipeRecord, wipe_id)

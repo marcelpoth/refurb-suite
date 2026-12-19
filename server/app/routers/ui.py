@@ -232,6 +232,21 @@ def ui_link_wipe(wipe_id: int, db: Session = Depends(get_db), asset_tag: str = F
     return RedirectResponse("/wipes?flash=Linked", status_code=303)
 
 
+@router.post("/wipes/{wipe_id}/delete")
+def ui_delete_wipe(wipe_id: int, db: Session = Depends(get_db)):
+    w = db.get(WipeRecord, wipe_id)
+    if not w:
+        raise HTTPException(404)
+    dev = w.device
+    db.delete(w)
+    db.flush()
+    if dev:
+        db.refresh(dev)
+        devsvc.recompute_wipe_status(db, dev)
+    db.commit()
+    return RedirectResponse("/wipes?flash=Deleted", status_code=303)
+
+
 @router.post("/wipes/scan")
 def ui_scan(db: Session = Depends(get_db)):
     n = wipe_import.scan_incoming(db)

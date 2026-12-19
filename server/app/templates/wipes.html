@@ -13,7 +13,8 @@
   <td>{{ w.source }}{% if w.system_serial %}<br><small>host {{ w.system_serial }}</small>{% endif %}</td>
   <td>{% if w.device %}<a href="/devices/{{ w.device.asset_tag }}">{{ w.device.asset_tag }}</a>{% else %}
     <form method="post" action="/wipes/{{ w.id }}/link" class="inline"><input name="asset_tag" placeholder="YL-00012" size="9"><button>Link</button></form>{% endif %}</td>
-  <td>{% if w.pdf_path or w.log_path %}<a href="/certificates/{{ w.id }}">open</a>{% endif %}</td>
+  <td>{% if w.pdf_path or w.log_path %}<a href="/certificates/{{ w.id }}">open</a>{% endif %}
+    <form method="post" action="/wipes/{{ w.id }}/delete" class="inline" onsubmit="return confirm('Delete this wipe record?')"><button class="danger">Delete</button></form></td>
 </tr>
 {% else %}<tr><td colspan="7" class="muted">No wipe records yet.</td></tr>{% endfor %}
 </table>

@@ -28,10 +28,12 @@ item poweroff       Power off
 choose --default local --timeout 20000 target && goto ${target} || goto local
 
 :shredos
+imgfree
 kernel ${base}/shredos/shredos ${shredos_common} || goto failed
 boot || goto failed
 
 :shredos_auto
+imgfree
 echo
 echo WARNING: this erases every drive in this machine with no further questions.
 prompt --key y --timeout 10000 Press Y within 10 s to continue, anything else to go back... || goto start
@@ -55,16 +57,19 @@ set mode shell
 goto alpine
 
 :alpine
+imgfree
 kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=${mode} || goto failed
 initrd ${base}/alpine/initramfs-lts || goto failed
 boot || goto failed
 
 :debug
+imgfree
 kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=shell earlycon=efifb keep_bootcon fbcon=nodefer ignore_loglevel debug_init || goto failed
 initrd ${base}/alpine/initramfs-lts || goto failed
 boot || goto failed
 
 :windows
+imgfree
 kernel ${base}/winpe/wimboot || goto failed
 initrd ${base}/winpe/BCD      BCD || goto failed
 initrd ${base}/winpe/boot.sdi boot.sdi || goto failed
@@ -72,6 +77,7 @@ initrd ${base}/winpe/boot.wim boot.wim || goto failed
 boot || goto failed
 
 :memtest
+imgfree
 iseq ${platform} efi && kernel ${base}/memtest/memtest64.efi || kernel ${base}/memtest/memtest64.bin
 boot || goto failed
 

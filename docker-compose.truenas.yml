@@ -86,6 +86,9 @@ services:
   http:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    # Worker as root: files written by git or over SMB (dataset ACLs) are readable whatever their mode bits.
+    # Everything it serves is mounted read-only.
+    command: sh -c "sed -i 's/^user .*/user root;/' /etc/nginx/nginx.conf && exec /docker-entrypoint.sh nginx -g 'daemon off;'"
     depends_on:
       init:
         condition: service_completed_successfully
@@ -94,6 +97,7 @@ services:
     volumes:
       - ./netboot/nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./netboot/http:/srv/http:ro
+      - ${DEPLOY_DIR:-/mnt/storage/appdata/refurb-deploy}/winpe:/srv/deploy/winpe:ro
       - ./data/generated:/srv/generated:ro
       - ./netboot/nginx/certs:/etc/nginx/certs:ro
       - ./data/apkcache:/var/cache/nginx/alpine

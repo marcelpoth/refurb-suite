@@ -14,6 +14,8 @@ netboot/smb/win11/*
 !netboot/smb/win11/.keep
 netboot/smb/drivers/*
 !netboot/smb/drivers/.keep
+netboot/smb/winpe/*
+!netboot/smb/winpe/.keep
 netboot/nginx/certs/
 __pycache__/
 *.pyc

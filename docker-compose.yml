@@ -57,6 +57,7 @@ services:
       ALPINE_VERSION: ${ALPINE_VERSION:-3.21}
     volumes:
       - ./netboot/http:/srv/http:ro
+      - ${DEPLOY_DIR:-./netboot/smb}/winpe:/srv/deploy/winpe:ro
       - ./netboot/nginx/certs:/etc/nginx/certs
       - apkcache:/var/cache/nginx/alpine
     ports:

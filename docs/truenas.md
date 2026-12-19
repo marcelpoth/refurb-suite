@@ -17,7 +17,7 @@ Two datasets exist (created through the TrueNAS connector on 2026-12-19):
 | Dataset | Mountpoint | Holds |
 |---------|------------|-------|
 | `storage/appdata/refurb` | `/mnt/storage/appdata/refurb` | this repository, the database files, certificates, photos, boot files |
-| `storage/appdata/refurb-deploy` | `/mnt/storage/appdata/refurb-deploy` | the SMB share `deploy`: `win11/` (extracted ISO) and `drivers/` |
+| `storage/appdata/refurb-deploy` | `/mnt/storage/appdata/refurb-deploy` | the SMB share `deploy`: `win11/` (extracted ISO), `drivers/` and `winpe/` (boot.wim, BCD, boot.sdi from Build-WinPE) |
 
 From the TrueNAS shell (System → Shell, or SSH as an admin user):
 

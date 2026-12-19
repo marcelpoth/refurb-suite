@@ -15,6 +15,7 @@ param(
   [string]$Drivers = "$PSScriptRoot\drivers",
   [string]$SmbUser = "deploy",
   [string]$SmbPassword = "deploy",
+  [string]$CopyTo = "",            # e.g. \\10.100.1.215\deploy\winpe : upload the result when done
   [int]$HttpPort = 80
 )
 $ErrorActionPreference = 'Stop'
@@ -74,5 +75,11 @@ New-Item -ItemType Directory $Output -Force | Out-Null
 Copy-Item $wim "$Output\boot.wim" -Force
 Copy-Item "$work\media\Boot\BCD" "$Output\BCD" -Force
 Copy-Item "$work\media\Boot\boot.sdi" "$Output\boot.sdi" -Force
-Write-Host "Done. Copy these to the server's netboot/http/winpe/ folder:" -ForegroundColor Green
 Get-ChildItem $Output | Format-Table Name, @{n='MB';e={[math]::Round($_.Length/1MB,1)}}
+if ($CopyTo) {
+  Write-Host "Uploading to $CopyTo"
+  foreach ($f in 'boot.wim', 'BCD', 'boot.sdi') { Copy-Item "$Output\$f" (Join-Path $CopyTo $f) -Force }
+  Write-Host "Done. The server serves the new image on the next boot." -ForegroundColor Green
+} else {
+  Write-Host "Done. Upload boot.wim, BCD and boot.sdi to \\<server>\deploy\winpe\ (or rerun with -CopyTo)." -ForegroundColor Green
+}

@@ -2,7 +2,7 @@
 
 ## How it works
 
-1. iPXE loads WinPE over HTTP with wimboot (`boot.wim`, `BCD`, `boot.sdi` from `netboot/http/winpe`).
+1. iPXE loads WinPE over HTTP with wimboot (`boot.wim`, `BCD`, `boot.sdi` from the share's `winpe/` folder, wimboot from `netboot/http/winpe`).
 2. `deploy.ps1` in WinPE reads the BIOS serial, asks the API `GET /api/deploy/plan?serial=…` and gets back: asset tag, plan
    (`oem` / `purchased`), edition, product key (only for purchased), driver folder, locale, time zone, and whether to proceed.
    The API refuses when the device is untested, failed a test, or is not Windows 11 capable. The operator can type `FORCE`.
@@ -42,7 +42,10 @@ Not legal advice: check the current Microsoft refurbisher terms for Sweden befor
    cd windows\winpe
    .\Build-WinPE.ps1 -ServerIp 192.168.1.10 -SmbPassword <SMB_PASSWORD from .env> -HttpPort <HTTP_PORT from .env>
    ```
-   Copy `out\boot.wim`, `out\BCD`, `out\boot.sdi` to the server's `netboot/http/winpe/`.
+   Upload `out\boot.wim`, `out\BCD`, `out\boot.sdi` to the share: `\\<server>\deploy\winpe\` (or pass
+   `-CopyTo \\<server>\deploy\winpe` to the build script). The file server serves that folder directly, so the next
+   boot uses the new image: no restart, no copying on the server. Files in the repo's `netboot/http/winpe/` are
+   only used for what is not on the share (wimboot).
 4. Download the Windows 11 ISO (Swedish or English, multi-edition) from Microsoft, mount it, and copy its **contents** to the
    server's `netboot/smb/win11/` so that `netboot/smb/win11/setup.exe` exists. If `sources\install.esd` is larger than 4 GB that is fine on SMB.
 5. Driver packs: see `windows/drivers/README.md`. Start with the five models you see most.

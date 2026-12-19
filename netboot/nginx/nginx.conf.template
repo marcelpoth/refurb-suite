@@ -10,7 +10,12 @@ server {
     # iPXE menu with the server IP filled in
     location = /boot.ipxe { root /srv/generated; default_type text/plain; }
 
-    # kernels, overlays, WinPE, memtest, scripts
+    # WinPE: boot.wim/BCD/boot.sdi uploaded to the SMB share (\\server\deploy\winpe) win; wimboot and anything
+    # not on the share come from netboot/http/winpe. Nothing to copy or chmod after a rebuild.
+    location /winpe/ { root /srv/deploy; try_files $uri @winpe_repo; }
+    location @winpe_repo { root /srv/http; }
+
+    # kernels, overlays, memtest, scripts
     location / { root /srv/http; autoindex on; }
 
     # Caching mirror of the Alpine package repository: first boot downloads, later boots are LAN speed.

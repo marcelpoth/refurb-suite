@@ -72,4 +72,4 @@ local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the cloc
 | `http://server:8088/` gives 403 | Files not world-readable (dataset preset) | `chmod -R a+rX netboot data`; on TrueNAS the init container does this on every start |
 | Inventory shows no disks on a Dell/HP/Lenovo | Intel VMD ("RAID On") hides the NVMe | Agent now loads the vmd driver; if still empty, set SATA mode to AHCI/NVMe in the BIOS |
 | Inventory says no TPM on a machine that has one | TPM driver not bound | Agent now falls back to the SMBIOS TPM record; re-run Inventory |
-| One file gives 403 right after `git pull` while the rest works | git created it without world-read bits | `sh update.sh` instead of a bare pull; or `sudo chmod -R a+rX netboot data` |
+| One file gives 403 right after `git pull` while the rest works | git created it without world-read bits (only with a compose file from before 2026-12-19; the file server now runs as root and reads everything) | `sh update.sh` instead of a bare pull; or re-paste the rendered compose YAML once |

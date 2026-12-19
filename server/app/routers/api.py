@@ -138,6 +138,7 @@ def ingest_test(report: TestReport, db: Session = Depends(get_db)):
 
 
 @agent_router.put("/ingest/wipe-file")
+@agent_router.post("/ingest/wipe-file")
 async def ingest_wipe_file(request: Request, db: Session = Depends(get_db),
                            x_filename: str = Header(default="nwipe-upload.txt"),
                            x_system_serial: str | None = Header(default=None),

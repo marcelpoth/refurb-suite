@@ -37,7 +37,7 @@ imgfree
 echo
 echo WARNING: this erases every drive in this machine with no further questions.
 prompt --key y --timeout 10000 Press Y within 10 s to continue, anything else to go back... || goto start
-kernel ${base}/shredos/shredos ${shredos_common} nwipe_options="--autonuke --nowait --nogui --method=zero --verify=last --noblank --nousb --autopoweroff" || goto failed
+kernel ${base}/shredos/shredos ${shredos_common} nwipe_options="--autonuke --nowait --method=zero --verify=last --noblank --nousb --autopoweroff" || goto failed
 boot || goto failed
 
 :inventory

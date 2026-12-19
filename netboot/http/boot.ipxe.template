@@ -3,7 +3,7 @@
 set base http://__SERVER_IP__:__HTTP_PORT__
 set api http://__SERVER_IP__:8000
 set alpine_ver __ALPINE_VERSION__
-set shredos_common console=tty3 loglevel=3 shredos_post_wipe="${base}/scripts/post-wipe.sh ${api}"
+set shredos_common console=tty3 loglevel=3 shredos_pre_wipe="${base}/scripts/pre-wipe.sh ${api}" shredos_post_wipe="${base}/scripts/post-wipe.sh ${api}"
 set alpine_common ip=dhcp modules=loop,squashfs,sd-mod,usb-storage,simpledrm alpine_repo=${base}/alpine-mirror/v${alpine_ver}/main modloop=${base}/alpine/modloop-lts apkovl=${base}/alpine/refurb.apkovl.tar.gz refurb_server=${api} console=tty0 fbcon=nodefer
 
 :auto

@@ -42,7 +42,7 @@ mkdir -p /exported
 # Collect first, upload second, move third: scanning /exported after moving files would upload them twice.
 files=""
 for dir in / /tmp /root; do
-  for f in "$dir"/nwipe_*.txt "$dir"/nwipe*.log "$dir"/nwipe*.pdf "$dir"/*.pdf; do
+  for f in "$dir"/nwipe_*.txt "$dir"/nwipe*.log "$dir"/nwipe*.pdf "$dir"/*.pdf "$dir"/pre-wipe.log; do
     [ -f "$f" ] || continue
     case " $files " in *" $f "*) continue ;; esac
     files="$files $f"

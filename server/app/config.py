@@ -16,6 +16,18 @@ class Settings(BaseSettings):
     support_url: str = "https://yardlo.se"
     base_url: str = "http://refurb.lan:8000"  # used inside QR codes
     asset_prefix: str = "YL"
+    # Printed on ShredOS wipe certificates ("Organisation Performing The Disk Erasure"); customer defaults to the company
+    company_address: str = ""
+    company_contact: str = ""
+    company_phone: str = ""
+    operator_name: str = ""          # "Technician/Operator ID" on the certificate
+    customer_name: str = ""
+    customer_address: str = ""
+    customer_contact: str = ""
+    customer_phone: str = ""
+    # Local time for certificates and logs on the bench: IANA name for display, POSIX rule for machines without tzdata
+    timezone: str = "Europe/Stockholm"
+    posix_tz: str = "CET-1CEST,M3.5.0,M10.5.0/3"
 
     # Shared secret the bench agents send as X-Agent-Token. Empty = no check (trusted LAN only).
     agent_token: str = ""

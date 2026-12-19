@@ -26,6 +26,13 @@ here has touched real hardware yet. These are the steps that need you, your netw
    Refurbisher Program or buy keys another legitimate way, and enter keys on the device page (plan = purchased).
 10. **Test on one machine** end to end. The audit script's log is `C:\Refurb\audit.log` on the target until first customer logon.
 
+## For the wipe certificates
+
+Fill in `COMPANY_ADDRESS`, `COMPANY_CONTACT`, `COMPANY_PHONE` and `OPERATOR_NAME` in `.env` (TrueNAS: re-render and
+paste the YAML once, see docs/truenas.md "Updating"). ShredOS prints them under "Organisation Performing The Disk
+Erasure" on every PDF; the customer block repeats the company unless `REFURB_CUSTOMER_*` is set. Certificate times are
+local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the clock, which ShredOS otherwise runs in UTC.
+
 ## For the shop link
 
 11. In Medusa admin create a **secret API key** (Settings → API key management), put the backend URL and the key in `.env`

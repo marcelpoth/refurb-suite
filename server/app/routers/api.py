@@ -17,7 +17,7 @@ from ..db import get_db
 from ..models import STATUSES, Device, TestRun, WipeRecord, utcnow
 from ..schemas import DeployPlan, DeviceCreate, DeviceUpdate, InventoryReport, StatusChange, TestReport, WindowsStatus
 from ..services import devices as devsvc
-from ..services import grading, medusa, pipeline, wipe_import
+from ..services import grading, medusa, pipeline, tzif, wipe_import
 from .common import device_dict, require_agent_token
 
 router = APIRouter(prefix="/api")
@@ -238,6 +238,42 @@ def windows_preflight(dev: Device, force: bool = False) -> tuple[str, bool, str 
     elif plan == "purchased" and not dev.windows_product_key:
         proceed, reason = False, "plan is 'purchased' but no product key entered"
     return plan, proceed, reason
+
+
+# ---------------------------------------------------------------- ShredOS pre-wipe configuration
+def _sh_quote(v: str) -> str:
+    return "'" + v.replace("'", "'\\''") + "'"
+
+
+@agent_router.get("/wipe/config.sh", response_class=PlainTextResponse)
+def wipe_config_sh():
+    """Sourced by scripts/pre-wipe.sh inside ShredOS: clock, organisation and customer for nwipe's certificate."""
+    s = settings
+    vals = {
+        "UTC_NOW": utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        "TIMEZONE_NAME": s.timezone,
+        "POSIX_TZ": s.posix_tz,
+        "BUSINESS_NAME": s.company_name,
+        "BUSINESS_ADDRESS": s.company_address,
+        "BUSINESS_CONTACT": s.company_contact,
+        "BUSINESS_PHONE": s.company_phone,
+        "OPERATOR_NAME": s.operator_name,
+        "CUSTOMER_NAME": s.customer_name or s.company_name,
+        "CUSTOMER_ADDRESS": s.customer_address or s.company_address,
+        "CUSTOMER_CONTACT": s.customer_contact or s.company_contact,
+        "CUSTOMER_PHONE": s.customer_phone or s.company_phone,
+    }
+    # libconfig strings: escape backslash and double quote; values are written verbatim into nwipe.conf
+    lines = [f"{k}={_sh_quote(v.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34)))}" for k, v in vals.items()]
+    return "\n".join(lines) + "\n"
+
+
+@agent_router.get("/wipe/localtime")
+def wipe_localtime():
+    """A zoneinfo (TZif) file for /etc/localtime on ShredOS, built from the configured POSIX TZ rule."""
+    from fastapi.responses import Response
+    return Response(tzif.build(settings.posix_tz), media_type="application/octet-stream",
+                    headers={"Content-Disposition": "attachment; filename=localtime"})
 
 
 # ---------------------------------------------------------------- bench pipeline (automatic stage sequence)

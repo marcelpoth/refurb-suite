@@ -100,3 +100,20 @@ def test_base64_upload_and_duplicate(client):
     r3 = client.post("/api/ingest/wipe-file", content=b"%PDF-1.3 host report", headers={"X-Filename": "nwipe_system_report_x.pdf", "X-System-Serial": "B64-HOST"}).json()
     assert r3["records"] == []
     assert client.post("/api/wipes/reparse").json()["reparsed"] >= 1
+
+
+def test_pre_wipe_config_and_localtime(client):
+    import io
+    from zoneinfo import ZoneInfo
+    import datetime as dt
+    r = client.get("/api/wipe/config.sh")
+    assert r.status_code == 200 and "BUSINESS_NAME='Yardlo AB'" in r.text and "UTC_NOW='20" in r.text
+    assert "POSIX_TZ='CET-1CEST,M3.5.0,M10.5.0/3'" in r.text
+    r = client.get("/api/wipe/localtime")
+    assert r.status_code == 200 and r.content.startswith(b"TZif2")
+    z = ZoneInfo.from_file(io.BytesIO(r.content), key="test")
+    assert dt.datetime(2026, 12, 19, 17, 0, tzinfo=dt.timezone.utc).astimezone(z).hour == 18
+    assert dt.datetime(2026, 7, 1, 12, 0, tzinfo=dt.timezone.utc).astimezone(z).hour == 14
+    # the pre-wipe diagnostics file is stored without creating a wipe record
+    r = client.post("/api/ingest/wipe-file", content=b"== nwipe --help\n", headers={"X-Filename": "pre-wipe.log", "X-System-Serial": "X"}).json()
+    assert r["records"] == []

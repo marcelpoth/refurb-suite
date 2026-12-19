@@ -139,7 +139,8 @@ def store_file(src: Path | bytes, filename: str) -> Path:
 
 def is_system_report(filename: str) -> bool:
     """nwipe also writes nwipe_system_report_*.pdf (host info, no drive): keep the file, make no wipe record."""
-    return re.sub(r"^\d{8}-\d{6}-", "", Path(filename).name.lower()).startswith("nwipe_system_report")
+    name = re.sub(r"^\d{8}-\d{6}-", "", Path(filename).name.lower())
+    return name.startswith("nwipe_system_report") or name.startswith("pre-wipe")
 
 
 def find_duplicate(db: Session, data: bytes, filename: str) -> list[WipeRecord]:

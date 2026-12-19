@@ -102,11 +102,20 @@ point it at a local user whose home is `/mnt/storage/appdata/refurb/data/incomin
 ## Updating
 
 ```sh
-cd /mnt/storage/appdata/refurb && git pull
+cd /mnt/storage/appdata/refurb && sh update.sh
+```
+`update.sh` pulls, rebuilds the Alpine overlay and makes the served files world-readable again. The last step matters:
+git writes new files with the shell's umask, and until they are readable by everyone the nginx worker answers 403
+for exactly those files (the boot menu or the ShredOS hook, for example) while everything else still works.
+
+Menu, overlay and hook changes are live at once. Code under `server/` is bind-mounted but the running process must
+restart to load it: **Apps → refurb-suite → Stop, Start** (or `sh update.sh --restart` on the TrueNAS shell). Only when
+`docker-compose.truenas.yml` itself changed do you re-render and paste the YAML again:
+
+```sh
 python3 netboot/scripts/render-compose.py > refurb-truenas.yml
 ```
-Then **Apps → refurb → Edit**, paste the new YAML, Save (a plain restart is enough when only code under `server/` changed,
-since it is bind-mounted).
+then **Apps → refurb-suite → Edit**, paste, Save.
 
 ## Backups
 

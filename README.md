@@ -19,6 +19,7 @@ product in the Medusa webshop.
 |-------------|------------------------------------------------------------------------------------------------|
 | `server/`   | Inventory API + web app (FastAPI, PostgreSQL). Devices, components, wipe records, tests, labels, Medusa export. |
 | `docker-compose.truenas.yml` | Variant for TrueNAS custom apps (no builds, no Samba, chains from netboot.xyz). |
+| `update.sh` | Pull + rebuild overlay + fix file permissions on the server (see docs/truenas.md, Updating) |
 | `netboot/`  | Proxy-DHCP/TFTP (dnsmasq), iPXE menu, nginx file server with Alpine package cache and HTTPS front, SMB share for Windows Setup, ShredOS post-wipe hook, download scripts. |
 | `agent/`    | The Alpine Linux bench agent: inventory collection, burn-in, browser kiosk for the functional test. Packaged as an Alpine overlay, no custom ISO. |
 | `windows/`  | WinPE build script, WinPE deploy script, unattend template, audit-mode script, driver pack downloaders. |

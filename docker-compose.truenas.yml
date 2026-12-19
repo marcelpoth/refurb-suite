@@ -32,9 +32,9 @@ services:
       db:
         condition: service_healthy
     working_dir: /srv
-    # Dependencies are installed once into ./data/pydeps and reused on every restart.
+    # Dependencies are installed into ./data/pydeps and reused on every restart; reinstalled when requirements.txt changes.
     command: >
-      sh -c "([ -f /deps/.ok ] || (pip install -q --disable-pip-version-check --target /deps -r /srv/requirements.txt && touch /deps/.ok)) &&
+      sh -c "([ \"$$(cat /deps/.ok 2>/dev/null)\" = \"$$(md5sum < /srv/requirements.txt)\" ] || (pip install -q --disable-pip-version-check --target /deps -r /srv/requirements.txt && md5sum < /srv/requirements.txt > /deps/.ok)) &&
              PYTHONPATH=/deps exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"
     environment:
       REFURB_DATABASE_URL: postgresql+psycopg://refurb:${POSTGRES_PASSWORD:-refurb}@db:5432/refurb
@@ -48,6 +48,7 @@ services:
       REFURB_COMPANY_PHONE: ${COMPANY_PHONE:-}
       REFURB_OPERATOR_NAME: ${OPERATOR_NAME:-}
       REFURB_TIMEZONE: ${TIMEZONE:-Europe/Stockholm}
+      REFURB_REPORT_LANGUAGE: ${REPORT_LANGUAGE:-sv}
       REFURB_POSIX_TZ: ${POSIX_TZ:-CET-1CEST,M3.5.0,M10.5.0/3}
       REFURB_AGENT_TOKEN: ${AGENT_TOKEN:-}
       REFURB_MEDUSA_URL: ${MEDUSA_URL:-}

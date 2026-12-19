@@ -47,6 +47,21 @@ book in (QR label) → Wipe (ShredOS) → Inventory + Burn-in + Functional (one 
 
 Each step reports into the inventory on its own; statuses move automatically (received → wiped → inventoried → tested → os_installed), and the operator sets ready/listed/sold. A failing test parks the machine in `needs_repair` and blocks the Windows install until someone overrides.
 
+## Condition report (PDF)
+
+Every device page has a **Condition report (PDF)** button (`/devices/<tag>/report.pdf`, also `/api/devices/<tag>/report.pdf`).
+The report is what you hand to a buyer, or keep as proof of the state a machine left the workshop in:
+
+- machine and component list with serial numbers and SMART/battery health,
+- data erasure: one row per disk with method, verification, date and result, the SHA-256 of every certificate, and the
+  nwipe certificates themselves appended as an appendix,
+- the latest burn-in (peak temperature, throttling, disk speeds, problems) and functional test (every step with notes),
+- Windows installation records, photos with captions, notes and the full status history.
+
+Each report gets an ID (`<tag>-<date>-<time>`), is stored under `data/reports/`, and its SHA-256 is written into the
+device history, so a copy handed over later can be checked against the original. Language: `REPORT_LANGUAGE=sv|en`
+in `.env`, or `?lang=en` on the URL for a single report.
+
 ## Pipeline (automatic stage sequence)
 
 Instead of booting the machine once per task, pick a **Pipeline** entry in the menu (or queue one on the

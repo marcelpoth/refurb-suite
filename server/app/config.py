@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     customer_contact: str = ""
     customer_phone: str = ""
     # Local time for certificates and logs on the bench: IANA name for display, POSIX rule for machines without tzdata
+    report_language: str = "sv"      # condition report PDF: sv or en
     timezone: str = "Europe/Stockholm"
     posix_tz: str = "CET-1CEST,M3.5.0,M10.5.0/3"
 

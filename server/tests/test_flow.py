@@ -138,3 +138,29 @@ def test_pipeline_sequence(client):
     # unknown machine, no plan: plain exit
     assert client.get("/api/boot/next", params={"serial": "NOBODY"}).text.strip() == "#!ipxe\nexit"
     assert client.get(f"/devices/{tag}").status_code == 200
+
+
+def test_condition_report_pdf(client):
+    import copy
+    import io
+    from fpdf import FPDF
+    from pypdf import PdfReader
+    inv = copy.deepcopy(SAMPLE_INVENTORY)
+    inv.update(serial="REPORT1", asset_tag=None)
+    inv["components"] = [{"kind": "disk", "model": "MZVLB256HAHQ", "serial": "S4ELNX0M123456", "size": 256060514304, "attributes": {"bus": "nvme"}}]
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    client.put("/api/ingest/wipe-file", content=SAMPLE_NWIPE_LOG.encode(), headers={"X-Filename": "nwipe_log_r.txt", "X-System-Serial": "REPORT1"})
+    # a certificate PDF for the same drive: must be appended as an appendix
+    pdf = FPDF(); pdf.add_page(); pdf.set_font("Helvetica", size=12); pdf.cell(0, 10, "Erasure Certificate S4ELNX0M123456")
+    r = client.put("/api/ingest/wipe-file", content=bytes(pdf.output()), headers={"X-Filename": "nwipe_report_r.pdf", "X-System-Serial": "REPORT1"})
+    assert r.status_code == 200
+    client.post("/api/ingest/test", json={"serial": "REPORT1", "kind": "burnin", "status": "pass", "results": {"peak_temp_c": 70, "problems": []}})
+    client.post("/api/ingest/test", json={"serial": "REPORT1", "kind": "functional", "status": "pass", "results": {"ports": {"result": "pass", "note": "ok"}}})
+    r = client.get(f"/devices/{tag}/report.pdf?lang=en")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf"
+    reader = PdfReader(io.BytesIO(r.content))
+    text = "".join(p.extract_text() for p in reader.pages)
+    assert "Condition report" in text and "ERASED" in text and "SHA-256" in text
+    assert "Erasure Certificate S4ELNX0M123456" in text  # appendix present
+    ev = [e["note"] for e in client.get(f"/api/devices/{tag}").json()["events"] if e["note"].startswith("Condition report")][-1]
+    assert "sha256" in ev and "1 certificate" in ev

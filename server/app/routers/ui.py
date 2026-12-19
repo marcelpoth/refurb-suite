@@ -6,7 +6,7 @@ from pathlib import Path
 
 import segno
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
@@ -15,7 +15,7 @@ from ..config import settings
 from ..db import get_db
 from ..models import GRADES, STATUSES, WINDOWS_PLANS, Device, Photo, WipeRecord, utcnow
 from ..services import devices as devsvc
-from ..services import grading, medusa, pipeline, wipe_import
+from ..services import grading, medusa, pipeline, report, wipe_import
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -197,6 +197,14 @@ def ui_medusa(tag: str, db: Session = Depends(get_db)):
     devsvc.set_status(db, dev, "listed", note=f"Draft product {result['id']} created", actor="ui")
     db.commit()
     return RedirectResponse(f"/devices/{dev.asset_tag}?flash=Draft+created+in+Medusa", status_code=303)
+
+
+@router.get("/devices/{tag}/report.pdf")
+def device_report(tag: str, db: Session = Depends(get_db), lang: str | None = None):
+    dev = _dev_or_404(db, tag)
+    data, report_id, path = report.build(db, dev, lang=lang, actor="ui")
+    return Response(content=data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{report_id}.pdf"'})
 
 
 @router.get("/devices/{tag}/label", response_class=HTMLResponse)

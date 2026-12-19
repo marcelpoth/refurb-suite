@@ -36,6 +36,7 @@
     <div class="actions">
       <a class="btn" href="/test/{{ dev.asset_tag }}">Functional test</a>
       <a class="btn" href="/devices/{{ dev.asset_tag }}/label">Label</a>
+      <a class="btn" href="/devices/{{ dev.asset_tag }}/report.pdf" target="_blank">Condition report (PDF)</a>
       {% if medusa_enabled() %}
       <form method="post" action="/devices/{{ dev.asset_tag }}/medusa" class="inline"><button {% if dev.medusa_product_id %}disabled title="already exported"{% endif %}>Create shop draft</button></form>
       {% endif %}

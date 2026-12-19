@@ -17,7 +17,7 @@ from ..db import get_db
 from ..models import STATUSES, Device, TestRun, WipeRecord, utcnow
 from ..schemas import DeployPlan, DeviceCreate, DeviceUpdate, InventoryReport, StatusChange, TestReport, WindowsStatus
 from ..services import devices as devsvc
-from ..services import grading, medusa, pipeline, tzif, wipe_import
+from ..services import grading, medusa, pipeline, report, tzif, wipe_import
 from .common import device_dict, require_agent_token
 
 router = APIRouter(prefix="/api")
@@ -331,6 +331,17 @@ def plan_advance(body: PlanAdvance, db: Session = Depends(get_db)):
     res = pipeline.advance(db, dev, body.stage, body.ok, body.reason)
     db.commit()
     return res
+
+
+@router.get("/devices/{tag}/report.pdf")
+def device_report(tag: str, lang: str | None = None, db: Session = Depends(get_db)):
+    """Condition report PDF (specs, erasure proof with certificates appended, tests, photos, history)."""
+    dev = devsvc.get_by_tag(db, tag)
+    if not dev:
+        raise HTTPException(404)
+    data, report_id, _ = report.build(db, dev, lang=lang, actor="api")
+    from fastapi.responses import Response
+    return Response(content=data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{report_id}.pdf"'})
 
 
 @router.get("/devices/{tag}/plan")

@@ -129,7 +129,10 @@ $driverXml = ''
 if ($driverPath) {
   $driverXml = "<component name=`"Microsoft-Windows-PnpCustomizationsWinPE`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`" xmlns:wcm=`"http://schemas.microsoft.com/WMIConfig/2002/State`"><DriverPaths><PathAndCredentials wcm:action=`"add`" wcm:keyValue=`"1`"><Path>$driverPath</Path><Credentials><Domain>$($cfg.server_ip)</Domain><Username>$($cfg.smb_user)</Username><Password>$($cfg.smb_password)</Password></Credentials></PathAndCredentials></DriverPaths></component>"
 }
-$auditCmd = "powershell -NoProfile -ExecutionPolicy Bypass -Command `"New-Item -ItemType Directory C:\Refurb -Force | Out-Null; `$u='http://$($cfg.server_ip):$($cfg.http_port)/windows/audit.ps1'; for(`$i=0;`$i -lt 90;`$i++){try{Invoke-WebRequest `$u -OutFile C:\Refurb\audit.ps1 -UseBasicParsing; break}catch{Start-Sleep 5}}; &amp; C:\Refurb\audit.ps1 -Server '$($cfg.api)' -AssetTag '$($plan.asset_tag)' -Company '$($plan.company_name)' -SupportUrl '$($plan.support_url)' -Model '$($plan.manufacturer) $($plan.product_name)'`""
+# Windows limits a RunSynchronous <Path> to 259 characters, so this only fetches audit.ps1 (retrying until the network is up)
+# and starts it; the script asks the server for the asset tag and company details itself.
+$auditCmd = "powershell -nop -ep Bypass -c `"md C:\Refurb -Force|Out-Null;1..90|%{try{iwr http://$($cfg.server_ip):$($cfg.http_port)/windows/audit.ps1 -OutFile C:\Refurb\audit.ps1 -UseBasicParsing;break}catch{sleep 5}};C:\Refurb\audit.ps1 -Server $($cfg.api)`""
+if ($auditCmd.Length -gt 259) { Say "audit command is $($auditCmd.Length) characters, Windows allows 259" Red }
 $xml = $xml.Replace('__DISK_CONFIGURATION__', $diskConfig).Replace('__INSTALL_TO__', $installTo).Replace('__IMAGE_SELECT__', $imageSelect)
 $xml = $xml.Replace('__PRODUCT_KEY__', $keyXml).Replace('__DRIVER_PATHS__', $driverXml).Replace('__HOSTNAME__', $plan.hostname)
 $xml = $xml.Replace('__LOCALE__', $plan.locale).Replace('__UI_LANGUAGE__', $uiLang).Replace('__TIMEZONE__', $plan.timezone).Replace('__COMPANY__', [System.Security.SecurityElement]::Escape($plan.company_name))

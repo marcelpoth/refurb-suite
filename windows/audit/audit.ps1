@@ -8,15 +8,27 @@
 #>
 param(
   [Parameter(Mandatory)] [string]$Server,
-  [Parameter(Mandatory)] [string]$AssetTag,
+  [string]$AssetTag = '',          # empty: looked up on the server by this machine's BIOS serial number
   [string]$Company = 'Refurbished',
   [string]$SupportUrl = '',
   [string]$Model = '',
   [int]$Round = 1
 )
 $ErrorActionPreference = 'Continue'
+New-Item -ItemType Directory C:\Refurb -Force | Out-Null
 $log = 'C:\Refurb\audit.log'
 function Say($m) { $line = "$(Get-Date -Format s) $m"; Write-Host $line; Add-Content $log $line }
+
+if (-not $AssetTag) {
+  $serial = (Get-CimInstance Win32_BIOS).SerialNumber.Trim()
+  $url = "$Server/api/deploy/plan?serial=$([uri]::EscapeDataString($serial))&force=true"
+  $plan = $null
+  for ($i = 0; $i -lt 60 -and -not $plan; $i++) { try { $plan = Invoke-RestMethod $url -TimeoutSec 20 } catch { Start-Sleep 10 } }
+  if (-not $plan) { Say "cannot reach $url, giving up"; exit 1 }
+  $AssetTag = $plan.asset_tag; $Company = $plan.company_name; $SupportUrl = $plan.support_url
+  $Model = ("$($plan.manufacturer) $($plan.product_name)").Trim()
+  Say "serial $serial is $AssetTag ($Model)"
+}
 function Post($stage, $details = @{}, $activation = $null) {
   $body = @{ asset_tag = $AssetTag; stage = $stage; details = $details; activation = $activation; edition = (Get-CimInstance Win32_OperatingSystem).Caption } | ConvertTo-Json -Depth 6
   for ($i = 0; $i -lt 10; $i++) { try { Invoke-RestMethod -Method Post -Uri "$Server/api/ingest/windows" -ContentType 'application/json' -Body $body -TimeoutSec 20 | Out-Null; return } catch { Start-Sleep 6 } }

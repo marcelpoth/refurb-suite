@@ -62,3 +62,10 @@ Not legal advice: check the current Microsoft refurbisher terms for Sweden befor
 * The whole install incl. updates takes 25–60 minutes depending on disk and internet; nothing needs attention after pressing the menu entry.
 * Machines that fail Windows 11 requirements show *not capable* on the device page. Set their plan to `linux` and
   use the Alpine shell entry or a Linux Mint ISO via Ventoy for now; a Linux install menu entry is the natural next addition.
+
+## Why the audit step is started the way it is
+
+Windows refuses an unattend file whose RunSynchronous `Path` is longer than 259 characters ("could not parse or process
+the unattend answer file for pass [auditUser]"). The command in the auditUser pass therefore only downloads `audit.ps1`
+from the file server and starts it with the API address; the script reads the machine's BIOS serial, asks
+`/api/deploy/plan?serial=` for its asset tag, company and support URL, and takes it from there.

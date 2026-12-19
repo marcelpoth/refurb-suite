@@ -21,6 +21,7 @@ item windows        Install Windows 11 (WinPE, unattended from inventory plan)
 item --gap -- Tools
 item memtest        Memtest86+
 item shell          Alpine Linux shell (root, no password)
+item debug          Alpine boot with early console on screen (troubleshooting)
 item local          Boot from local disk
 item reboot         Reboot
 item poweroff       Power off
@@ -55,6 +56,11 @@ goto alpine
 
 :alpine
 kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=${mode} || goto failed
+initrd ${base}/alpine/initramfs-lts || goto failed
+boot || goto failed
+
+:debug
+kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=shell earlycon=efifb,keep loglevel=8 ignore_loglevel debug_init || goto failed
 initrd ${base}/alpine/initramfs-lts || goto failed
 boot || goto failed
 

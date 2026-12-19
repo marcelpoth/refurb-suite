@@ -29,9 +29,19 @@ async def incoming_loop() -> None:
             log.exception("incoming scan failed")
 
 
+def migrate(engine) -> None:
+    """Tiny in-place migrations for columns create_all cannot change on an existing database."""
+    if engine.dialect.name != "postgresql":
+        return
+    with engine.begin() as conn:
+        # components.size was INTEGER (32-bit) in the first release: a disk size in bytes overflows it
+        conn.exec_driver_sql("ALTER TABLE components ALTER COLUMN size TYPE BIGINT")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(engine)
+    migrate(engine)
     task = asyncio.create_task(incoming_loop()) if settings.incoming_scan_interval > 0 else None
     yield
     if task:

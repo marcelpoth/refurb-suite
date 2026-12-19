@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -116,7 +116,7 @@ class Component(Base, JsonMixin):
     vendor: Mapped[str | None] = mapped_column(String(128))
     model: Mapped[str | None] = mapped_column(String(192))
     serial: Mapped[str | None] = mapped_column(String(128), index=True)
-    size: Mapped[int | None] = mapped_column(Integer)              # bytes for disks, MB for RAM, mAh/mWh for battery
+    size: Mapped[int | None] = mapped_column(BigInteger)           # bytes for disks (> 2^31!), MB for RAM, mAh/mWh for battery
     slot: Mapped[str | None] = mapped_column(String(64))
     health_json: Mapped[str | None] = mapped_column(Text)          # SMART summary, battery wear, etc.
     attributes_json: Mapped[str | None] = mapped_column(Text)

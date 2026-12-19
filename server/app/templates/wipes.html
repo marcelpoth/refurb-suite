@@ -2,6 +2,7 @@
 {% block title %}Wipes{% endblock %}
 {% block content %}
 <h1>Wipe certificates</h1>
+<form method="post" action="/wipes/reparse" class="inline"><button>Re-parse all</button></form>
 <form method="post" action="/wipes/scan" class="inline"><button>Import incoming folder now</button> <small class="muted">FTP drop and USB copies land in data/incoming and are imported every {{ settings.incoming_scan_interval }} s.</small></form>
 <table>
 <tr><th>When</th><th>Drive</th><th>Serial</th><th>Status</th><th>Source</th><th>Device</th><th></th></tr>

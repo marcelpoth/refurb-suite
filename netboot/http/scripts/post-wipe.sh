@@ -5,15 +5,25 @@
 # system serial so the server can match drives to the right device, then moves them to /exported
 # so ShredOS reports "all PDFs and logs have been saved".
 #
-# ShredOS runs the launcher from / (logs and PDFs land there) and ships GNU wget, no curl.
+# ShredOS runs the launcher from / (logs and PDFs land there). Its wget is busybox, whose --post-file
+# treats the body as a C string and stops at the first NUL byte, which truncates every PDF. So files
+# are base64-encoded first and the server decodes them (Content-Transfer-Encoding: base64).
 
 API="${1:-http://192.168.1.10:8000}"
 TOKEN="${2:-}"
 SERIAL="$(cat /sys/class/dmi/id/product_serial 2>/dev/null | tr -d '\n\r')"
 LOG=/tmp/post-wipe.log
 URL="$API/api/ingest/wipe-file"
+B64=/tmp/upload.b64
 
 say() { echo "[post-wipe] $*" | tee -a "$LOG"; }
+
+encode() {  # $1 file -> $B64, one line, no NUL bytes
+  if base64 "$1" >"$B64" 2>/dev/null; then :
+  elif uuencode -m "$1" x | sed '1d;$d' >"$B64" 2>/dev/null; then :
+  else return 1; fi
+  tr -d '\n\r' <"$B64" >"$B64.1" && mv "$B64.1" "$B64"
+}
 
 upload() {
   f="$1"; name="$(basename "$f")"
@@ -21,29 +31,33 @@ upload() {
     curl -fsS -X PUT --data-binary "@$f" -H "X-Filename: $name" -H "X-System-Serial: $SERIAL" \
       ${TOKEN:+-H "X-Agent-Token: $TOKEN"} "$URL" >>"$LOG" 2>&1 && return 0
   fi
-  # GNU wget (ShredOS): real PUT
-  wget -q -O - --method=PUT --body-file="$f" --header="X-Filename: $name" --header="X-System-Serial: $SERIAL" \
-    ${TOKEN:+--header="X-Agent-Token: $TOKEN"} "$URL" >>"$LOG" 2>&1 && return 0
-  # busybox wget: POST (the server accepts both)
-  wget -q -O - --post-file="$f" --header="X-Filename: $name" --header="X-System-Serial: $SERIAL" \
+  encode "$f" || { say "cannot base64-encode $f"; return 1; }
+  wget -q -O - --post-file="$B64" --header="Content-Type: application/octet-stream" \
+    --header="Content-Transfer-Encoding: base64" --header="X-Filename: $name" --header="X-System-Serial: $SERIAL" \
     ${TOKEN:+--header="X-Agent-Token: $TOKEN"} "$URL" >>"$LOG" 2>&1
 }
 
 say "uploading wipe results for system serial '$SERIAL' to $URL"
 mkdir -p /exported
-count=0; fail=0
-for dir in / /exported /tmp /root; do
-  [ -d "$dir" ] || continue
-  for f in "$dir"/nwipe_*.txt "$dir"/nwipe*.log "$dir"/*.pdf; do
+# Collect first, upload second, move third: scanning /exported after moving files would upload them twice.
+files=""
+for dir in / /tmp /root; do
+  for f in "$dir"/nwipe_*.txt "$dir"/nwipe*.log "$dir"/nwipe*.pdf "$dir"/*.pdf; do
     [ -f "$f" ] || continue
-    if upload "$f"; then
-      say "uploaded $f"; count=$((count+1))
-      [ "$dir" = "/exported" ] || mv "$f" /exported/ 2>/dev/null
-    else
-      say "FAILED to upload $f (see $LOG)"; fail=$((fail+1))
-    fi
+    case " $files " in *" $f "*) continue ;; esac
+    files="$files $f"
   done
 done
+count=0; fail=0
+for f in $files; do
+  if upload "$f"; then
+    say "uploaded $f ($(wc -c <"$f") bytes)"; count=$((count+1))
+    mv "$f" /exported/ 2>/dev/null
+  else
+    say "FAILED to upload $f (see $LOG)"; fail=$((fail+1))
+  fi
+done
+rm -f "$B64"
 say "done: $count uploaded, $fail failed"
 ok=1; [ "$fail" -eq 0 ] && [ "$count" -gt 0 ] || ok=0
 

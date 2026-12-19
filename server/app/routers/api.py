@@ -1,6 +1,8 @@
 """JSON API: used by the Linux bench agent, the ShredOS post-wipe hook, WinPE and the Windows audit script."""
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 
@@ -146,10 +148,21 @@ async def ingest_wipe_file(request: Request, db: Session = Depends(get_db),
                            x_system_serial: str | None = Header(default=None),
                            x_drive_serial: str | None = Header(default=None),
                            x_asset_tag: str | None = Header(default=None)):
-    """Raw-body upload: works with busybox wget --post-file, which ShredOS has."""
+    """Raw-body upload for the ShredOS hook. busybox wget --post-file cannot carry NUL bytes, so the hook may
+    send the file base64-encoded with Content-Transfer-Encoding: base64."""
     body = await request.body()
     if not body:
         raise HTTPException(400, "empty body")
+    if (request.headers.get("content-transfer-encoding") or "").lower() == "base64":
+        try:
+            body = base64.b64decode(re.sub(rb"\s+", b"", body), validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "body is not valid base64")
+    dupes = wipe_import.find_duplicate(db, body, x_filename)
+    if dupes:
+        return {"stored": None, "duplicate": True,
+                "records": [{"id": r.id, "drive_serial": r.drive_serial, "status": r.status,
+                             "matched_device": r.device.asset_tag if r.device else None} for r in dupes]}
     stored = wipe_import.store_file(body, x_filename)
     records = wipe_import.import_file(db, stored, source="post_wipe", system_serial=x_system_serial,
                                       drive_serial_hint=x_drive_serial, asset_tag=x_asset_tag)
@@ -333,6 +346,17 @@ def unmatched_wipes(db: Session = Depends(get_db)):
     rows = db.scalars(select(WipeRecord).where(WipeRecord.device_id.is_(None)).order_by(WipeRecord.created_at.desc()))
     return [{"id": w.id, "drive_serial": w.drive_serial, "drive_model": w.drive_model, "status": w.status,
              "system_serial": w.system_serial, "created_at": w.created_at, "source": w.source} for w in rows]
+
+
+@router.post("/wipes/reparse")
+def reparse_wipes(db: Session = Depends(get_db)):
+    """Re-run the certificate parser over every stored file (after a parser fix)."""
+    n = 0
+    for w in db.scalars(select(WipeRecord)):
+        wipe_import.reparse(db, w)
+        n += 1
+    db.commit()
+    return {"reparsed": n}
 
 
 @router.delete("/wipes/{wipe_id}")

@@ -44,7 +44,7 @@ def test_inventory_creates_device_and_wipe_matches(client):
     r = client.post("/api/ingest/test", json={"serial": "5CG1234ABC", "kind": "burnin", "status": "pass",
                                                "summary": "30 min, max 81 C", "results": {"max_temp_c": 81}})
     assert r.status_code == 200
-    assert r.json()["status"] == "inventoried"
+    assert r.json()["status"] == "wiped"  # a wiped, inventoried machine stays wiped until both tests pass
     r = client.post("/api/ingest/test", json={"asset_tag": tag, "kind": "functional", "status": "pass",
                                                "results": {"screen": {"result": "pass"}, "keyboard": {"result": "pass"}}})
     assert r.json()["status"] == "tested"

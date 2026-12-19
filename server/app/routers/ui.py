@@ -263,6 +263,16 @@ def ui_delete_wipe(wipe_id: int, db: Session = Depends(get_db)):
     return RedirectResponse("/wipes?flash=Deleted", status_code=303)
 
 
+@router.post("/wipes/reparse")
+def ui_reparse(db: Session = Depends(get_db)):
+    n = 0
+    for w in db.scalars(select(WipeRecord)):
+        wipe_import.reparse(db, w)
+        n += 1
+    db.commit()
+    return RedirectResponse(f"/wipes?flash=Re-parsed+{n}+records", status_code=303)
+
+
 @router.post("/wipes/scan")
 def ui_scan(db: Session = Depends(get_db)):
     n = wipe_import.scan_incoming(db)

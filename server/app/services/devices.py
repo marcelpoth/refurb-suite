@@ -157,5 +157,5 @@ def recompute_wipe_status(db: Session, dev: Device, actor: str = "system") -> No
     if not disks:
         return
     ok = all(any(w.status == "success" for w in d.wipes) for d in disks)
-    if ok and dev.status == "received":
+    if ok and dev.status in ("received", "inventoried"):
         set_status(db, dev, "wiped", note="All drives have a successful wipe certificate", actor=actor)

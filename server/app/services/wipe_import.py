@@ -11,13 +11,14 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import WipeRecord, utcnow
 from . import devices as devsvc
 
-SUCCESS_WORDS = re.compile(r"\b(ERASED|SUCCESS(?:FUL)?|WIPED|BLANKED|PASSED)\b", re.I)
+SUCCESS_WORDS = re.compile(r"\b(ERASED|SUCCESS(?:FUL(?:LY)?)?|WIPED|BLANKED|PASSED)\b", re.I)
 FAIL_WORDS = re.compile(r"\b(FAIL(?:ED|URE)?|ABORT(?:ED)?|ERROR|INCOMPLETE)\b", re.I)
 SERIAL_RE = re.compile(r"(?:Serial(?:\s*(?:Number|No\.?|#))?|S/N)\s*[:=]?\s*([A-Za-z0-9][A-Za-z0-9_.\-]{3,})", re.I)
 MODEL_RE = re.compile(r"(?:Model|Drive\s*Model|Device\s*Model)\s*[:=]\s*([^\n|]{3,80})", re.I)
@@ -26,7 +27,9 @@ ROUNDS_RE = re.compile(r"(?:Rounds|Passes)\s*[:=]\s*(\d+)", re.I)
 VERIFY_RE = re.compile(r"Verif(?:y|ication)\s*(?:Mode|Type)?\s*[:=]\s*([^\n|]{2,30})", re.I)
 TIME_RE = re.compile(r"(Start(?:ed)?|End(?:ed)?|Finish(?:ed)?)\s*(?:time|at)?\s*[:=]\s*([0-9]{4}[-/][0-9]{2}[-/][0-9]{2}[ T][0-9]{2}:[0-9]{2}(?::[0-9]{2})?)", re.I)
 # nwipe log summary table rows:  ! /dev/sda  | Erased | 85 MB/s | 00:30:12 | SAMSUNG SSD 860/S3Z2NB0K123456A
-TABLE_ROW_RE = re.compile(r"(/dev/\S+)\s*\|\s*([A-Za-z]+)\s*\|[^|]*\|[^|]*\|\s*(.+?)\s*$", re.M)
+TABLE_ROW_RE = re.compile(r"^.*?((?:/dev/)?(?!Device\b)[A-Za-z][\w./-]*)\s*\|\s*([A-Za-z]+)\s*\|[^|]*\|[^|]*\|\s*(.+?)\s*$", re.M)
+SIZE_RE = re.compile(r"^\s*[\d.,]+\s*[KMGT]i?B\s*$", re.I)
+LOG_TS_RE = re.compile(r"^\[(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})\]\s+\w+:\s+(.*)$", re.M)
 # nwipe device discovery lines:  Found /dev/sda, ATA, 500 GB, SAMSUNG SSD 860, S/N=S3Z2NB0K123456A
 FOUND_RE = re.compile(r"Found\s+(/dev/\S+),\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*S/N=(\S+)", re.I)
 
@@ -54,20 +57,33 @@ def _parse_time(value: str) -> datetime | None:
     return None
 
 
+def _devname(x: str) -> str:
+    return x[5:] if x.startswith("/dev/") else x
+
+
 def parse(text: str) -> list[dict]:
     """Return one dict per drive found in the text."""
     drives: dict[str, dict] = {}
 
     for m in FOUND_RE.finditer(text):
         serial = m.group(5).strip()
-        drives[serial.lower()] = {"serial": serial, "model": m.group(4).strip(), "device": m.group(1), "status": "unknown"}
+        a, b = m.group(3).strip(), m.group(4).strip()
+        model, size = (b, a) if SIZE_RE.match(a) else (a, b)
+        drives[serial.lower()] = {"serial": serial, "model": model, "size": size, "device": m.group(1), "status": "unknown"}
 
     for m in TABLE_ROW_RE.finditer(text):
         model_serial = m.group(3)
         status_word = m.group(2)
+        if status_word.lower() == "status" or m.group(1).lower().endswith("device"):
+            continue  # the table header
         model, serial = (model_serial.rsplit("/", 1) + [None])[:2] if "/" in model_serial else (model_serial, None)
         key = (serial or m.group(1)).lower()
+        if key not in drives:
+            by_dev = {_devname(d.get("device", "")): k for k, d in drives.items()}
+            key = by_dev.get(_devname(m.group(1)), key)
         entry = drives.setdefault(key, {"serial": serial, "model": model.strip() if model else None, "device": m.group(1)})
+        if serial and not entry.get("serial"):
+            entry["serial"] = serial
         entry["status"] = "success" if SUCCESS_WORDS.search(status_word) else "failed" if FAIL_WORDS.search(status_word) else "unknown"
 
     if not drives:
@@ -88,6 +104,16 @@ def parse(text: str) -> list[dict]:
             started = started or t
         else:
             finished = t or finished
+    if started is None or finished is None:
+        # nwipe log: "[YYYY/MM/DD HH:MM:SS] notice: Starting round 1 of 1 on /dev/x" ... "Finished final round"
+        stamps = [(_parse_time(ts), msg) for ts, msg in LOG_TS_RE.findall(text)]
+        for t, msg in stamps:
+            if started is None and t and msg.startswith("Starting round"):
+                started = t
+            if t and (msg.startswith("Finished final round") or msg.startswith("Nwipe successfully")):
+                finished = t
+        if finished is None and stamps and stamps[-1][0]:
+            finished = stamps[-1][0]
 
     for d in drives.values():
         d.setdefault("status", "unknown")
@@ -111,8 +137,68 @@ def store_file(src: Path | bytes, filename: str) -> Path:
     return dest
 
 
+def is_system_report(filename: str) -> bool:
+    """nwipe also writes nwipe_system_report_*.pdf (host info, no drive): keep the file, make no wipe record."""
+    return re.sub(r"^\d{8}-\d{6}-", "", Path(filename).name.lower()).startswith("nwipe_system_report")
+
+
+def find_duplicate(db: Session, data: bytes, filename: str) -> list[WipeRecord]:
+    """The same upload sent twice (hook retry) must not create a second record."""
+    name = Path(filename).name
+    out: list[WipeRecord] = []
+    for existing in settings.certificates_dir.glob(f"*-{name}"):
+        try:
+            if existing.stat().st_size == len(data) and existing.read_bytes() == data:
+                out += list(db.scalars(select(WipeRecord).where((WipeRecord.pdf_path == str(existing)) | (WipeRecord.log_path == str(existing)))))
+                if out:
+                    return out
+        except OSError:
+            continue
+    return out
+
+
+def reparse(db: Session, rec: WipeRecord) -> WipeRecord:
+    """Re-run the parser on a stored file (after a parser fix) and refresh the record's fields."""
+    path = Path(rec.pdf_path or rec.log_path or "")
+    if not path.exists():
+        return rec
+    text = extract_text(path)
+    parsed = parse(text)
+    pick = next((d for d in parsed if rec.drive_serial and (d.get("serial") or "").lower() == rec.drive_serial.lower()), None) \
+        or (parsed[0] if parsed else None)
+    if pick:
+        rec.drive_serial = pick.get("serial") or rec.drive_serial
+        rec.drive_model = pick.get("model") or rec.drive_model
+        rec.method = pick.get("method") or rec.method
+        rec.rounds = pick.get("rounds") or rec.rounds
+        rec.verify = pick.get("verify") or rec.verify
+        rec.status = pick.get("status", rec.status)
+        rec.started_at = pick.get("started_at") or rec.started_at
+        rec.finished_at = pick.get("finished_at") or rec.finished_at
+        rec.summary = text[:4000]
+    if rec.drive_serial and not rec.component_id:
+        comp = devsvc.find_component_by_serial(db, rec.drive_serial)
+        if comp is not None:
+            rec.component_id = comp.id
+            rec.device_id = rec.device_id or comp.device_id
+    if not rec.device_id and rec.system_serial:
+        dev = devsvc.get_by_serial(db, rec.system_serial)
+        if dev is not None:
+            rec.device_id = dev.id
+    db.flush()
+    if rec.device_id:
+        from ..models import Device
+        d = db.get(Device, rec.device_id)
+        if d is not None:
+            db.refresh(d)
+            devsvc.recompute_wipe_status(db, d)
+    return rec
+
+
 def import_file(db: Session, stored: Path, *, source: str, system_serial: str | None = None,
                 drive_serial_hint: str | None = None, asset_tag: str | None = None) -> list[WipeRecord]:
+    if is_system_report(stored.name):
+        return []
     text = extract_text(stored)
     parsed = parse(text)
     records: list[WipeRecord] = []

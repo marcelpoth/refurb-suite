@@ -59,7 +59,7 @@ def main() -> int:
         text = re.sub(r"\n  # --- pxe begin.*?# --- pxe end\n", "\n", text, flags=re.S)
     text = substitute(text, env)
     text = re.sub(r"(?m)^(\s+- )\./", lambda m: m.group(1) + root + "/", text)  # bind mounts
-    text = text.replace("$$", "$")                                   # compose escaping not needed in plain YAML
+    # keep "$$": TrueNAS still runs the file through docker compose, which interpolates a bare $VAR
     header = (f"# Rendered by netboot/scripts/render-compose.py for SERVER_IP={env['SERVER_IP']} "
               f"HTTP_PORT={env['HTTP_PORT']} ROOT={root} PXE_MODE={env['PXE_MODE']}\n")
     sys.stdout.write(header + text)

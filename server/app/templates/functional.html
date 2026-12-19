@@ -4,7 +4,11 @@
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/functional.css">
 </head>
-<body class="kiosk" data-tag="{{ dev.asset_tag }}" data-serial="{{ dev.serial or '' }}">
+{% set raw = dev.hardware.get('raw', {}) %}
+<body class="kiosk" data-tag="{{ dev.asset_tag }}" data-serial="{{ dev.serial or '' }}" data-chassis="{{ dev.chassis or '' }}"
+      data-battery="{{ '1' if dev.battery_health is not none or dev.hardware.get('battery') else '0' }}"
+      data-webcam="{{ '1' if raw.get('webcam') else '0' }}" data-bluetooth="{{ '1' if raw.get('bluetooth') else '0' }}"
+      data-wlan="{{ '1' if dev.components | selectattr('kind', 'equalto', 'wlan') | list else '0' }}">
 <header class="top"><span class="brand">Functional test</span><span class="tag big">{{ dev.asset_tag }}</span><span class="muted">{{ dev.title }}</span></header>
 <main id="app"></main>
 <div id="overlay" hidden></div>

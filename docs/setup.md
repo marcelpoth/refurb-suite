@@ -10,7 +10,7 @@
 ## Install
 
 ```sh
-git clone <this repo> refurb-suite && cd refurb-suite
+git clone https://github.com/marcelpoth/refurb-suite.git refurb-suite && cd refurb-suite
 cp .env.example .env && nano .env        # SERVER_IP, POSTGRES_PASSWORD, company name
 docker compose up -d --build
 docker compose logs -f api               # should end with "Application startup complete"

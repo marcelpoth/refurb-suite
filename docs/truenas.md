@@ -23,7 +23,7 @@ From the TrueNAS shell (System → Shell, or SSH as an admin user):
 
 ```sh
 cd /mnt/storage/appdata/refurb
-git clone <this repo> .            # or copy the folder here over the Truenas-SMB share
+git clone https://github.com/marcelpoth/refurb-suite.git .   # private repo: use a GitHub token or SSH key on the TrueNAS box
 cp .env.example .env
 nano .env                          # SERVER_IP = the TrueNAS LAN IP, HTTP_PORT=8088, HTTPS_PORT=8443, POSTGRES_PASSWORD
 mkdir -p data netboot/nginx/certs /mnt/storage/appdata/refurb-deploy/win11 /mnt/storage/appdata/refurb-deploy/drivers

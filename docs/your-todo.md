@@ -1,0 +1,62 @@
+# Things only you can do
+
+Everything in this repository was written and syntax-checked, and the inventory server's test suite passes, but nothing
+here has touched real hardware yet. These are the steps that need you, your network or Microsoft's downloads.
+
+## Must do before first use
+
+1. **Pick the server and give it a fixed IP.** Put that IP in `.env` as `SERVER_IP`. Docker must be installed on it.
+2. **`docker compose up -d --build`** on the server, then run the fetch command from `docs/setup.md` to download iPXE,
+   ShredOS, Alpine, Memtest86+ and wimboot.
+3. **Turn off Secure Boot** on bench machines (one-time per machine, in firmware setup). Set SATA to AHCI where it says RAID/VMD.
+4. **First real boot test.** Netboot one laptop, pick *Inventory*. Expect: Alpine downloads packages (slow the first time,
+   cached after), prints the specs, the device appears in the web app, the machine powers off. If it stalls, read the screen
+   and `docs/troubleshooting` notes at the end of this file.
+5. **ShredOS hook verification.** Wipe one scrap drive with the interactive entry, then check **Wipes** in the web app. If no
+   certificate arrived, look at `/tmp/post-wipe.log` on the machine (Alt+F2 for a console in ShredOS) to see which folder the
+   PDF was written to, and add it to `netboot/http/scripts/post-wipe.sh`. Fallback: the FTP profile.
+
+## For Windows installs
+
+6. **Install the Windows ADK + WinPE add-on** on your Windows PC and run `windows/winpe/Build-WinPE.ps1` as Administrator.
+   Copy the three output files to `netboot/http/winpe/` on the server.
+7. **Download the Windows 11 ISO** from Microsoft and copy its contents into `netboot/smb/win11/`.
+8. **Driver packs** for your common models into `netboot/smb/drivers/` (scripts in `windows/drivers/`).
+9. **Licensing decision.** Firmware-key machines activate by themselves. For the rest, join Microsoft's Registered
+   Refurbisher Program or buy keys another legitimate way, and enter keys on the device page (plan = purchased).
+10. **Test on one machine** end to end. The audit script's log is `C:\Refurb\audit.log` on the target until first customer logon.
+
+## For the shop link
+
+11. In Medusa admin create a **secret API key** (Settings → API key management), put the backend URL and the key in `.env`
+    as `MEDUSA_URL` and `MEDUSA_API_KEY`, restart (`docker compose up -d`). The *Create shop draft* button appears on device pages.
+    Optionally set `MEDUSA_SALES_CHANNEL_ID` so drafts land in the right channel.
+
+## Nice to have
+
+12. **Label printer.** Labels are 50 × 25 mm HTML; any label printer that takes a browser print job works. Adjust the CSS in
+    `server/app/templates/labels.html` for your stock.
+13. **Phone certificate.** Install `netboot/nginx/certs/refurb.crt` on the Android phone so camera scanning works without warnings.
+14. **Backups** of the `pgdata` volume and `data/` (see `docs/setup.md`).
+
+## Known limits to be aware of
+
+* ShredOS/nwipe does not do NVMe secure erase; it overwrites. That is still a valid sanitisation for resale, but the
+  certificate says "zero fill", not "crypto erase". nwipe's roadmap has SSD support.
+* Windows 11 CPU capability detection in the agent is a heuristic (Intel ≥ 8th gen, AMD Ryzen ≥ 2000). Check odd CPUs by hand.
+* Camera, microphone and the keyboard test in the functional kiosk rely on Chromium flags set by the agent; they will not
+  work if you open the test page from a different browser over plain HTTP. Over HTTPS from the phone they do.
+* The post-wipe hook and the `shredos_output` option are features of ShredOS that changed between releases; the scripts were
+  written against the documented behaviour, not run against a specific build.
+* Everything in `windows/` is written for the current ADK and Windows 11 24H2/25H2 media and was syntax-checked only.
+
+## If a netboot stalls
+
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| Firmware says "no boot filename received" | Proxy-DHCP not seen | Server not on same L2 segment, or router filters DHCP; try router options 66/67 instead |
+| iPXE loads, then "Could not boot: connection timed out" on a URL | nginx not reachable on port 80 | `docker compose ps`; firewall on the server host |
+| ShredOS kernel loads for minutes | Still fetched over TFTP | Check the menu goes through `http://…`, not tftp |
+| UEFI machine ignores network entry | Secure Boot on | Turn it off |
+| Alpine: "no apkovl" or packages fail | Overlay not built / `SERVER_IP` changed | `python3 agent/build-overlay.py`, check `netboot/http/alpine/` |
+| Windows Setup: "no drives" | VMD/RAID mode or missing WinPE storage driver | AHCI in firmware; add vendor WinPE pack and rebuild |

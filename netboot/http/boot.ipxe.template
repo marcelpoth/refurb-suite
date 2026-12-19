@@ -1,0 +1,86 @@
+#!ipxe
+# Refurb bench menu. Served by nginx with __SERVER_IP__ substituted.
+set base http://__SERVER_IP__:__HTTP_PORT__
+set api http://__SERVER_IP__:8000
+set alpine_ver __ALPINE_VERSION__
+set shredos_common console=tty3 loglevel=3 shredos_post_wipe="${base}/scripts/post-wipe.sh ${api}"
+set alpine_common ip=dhcp modules=loop,squashfs,sd-mod,usb-storage,nvme,ahci alpine_repo=${base}/alpine-mirror/v${alpine_ver}/main modloop=${base}/alpine/modloop-lts apkovl=${base}/alpine/refurb.apkovl.tar.gz refurb_server=${api} console=tty0
+
+:start
+menu Refurb bench  --  ${manufacturer} ${product}  [${mac}]  ${ip}
+item --gap -- Wipe (ShredOS)
+item shredos        ShredOS, interactive: pick drives and method
+item shredos_auto   ShredOS AUTONUKE: zero-fill EVERY drive, upload certificate, power off
+item --gap -- Bench (Alpine agent)
+item inventory      Inventory: collect specs, upload to server, power off
+item burnin         Inventory + 30 min burn-in (CPU, RAM, disk, temps), upload, power off
+item functional     Inventory + guided functional test on screen
+item full           Inventory + burn-in + functional test
+item --gap -- Install
+item windows        Install Windows 11 (WinPE, unattended from inventory plan)
+item --gap -- Tools
+item memtest        Memtest86+
+item shell          Alpine Linux shell (root, no password)
+item local          Boot from local disk
+item reboot         Reboot
+item poweroff       Power off
+choose --default local --timeout 20000 target && goto ${target} || goto local
+
+:shredos
+kernel ${base}/shredos/shredos ${shredos_common} || goto failed
+boot || goto failed
+
+:shredos_auto
+echo
+echo WARNING: this erases every drive in this machine with no further questions.
+prompt --key y --timeout 10000 Press Y within 10 s to continue, anything else to go back... || goto start
+kernel ${base}/shredos/shredos ${shredos_common} nwipe_options="--autonuke --nowait --nogui --method=zero --verify=last --noblank --nousb --autopoweroff" || goto failed
+boot || goto failed
+
+:inventory
+set mode inventory
+goto alpine
+:burnin
+set mode burnin
+goto alpine
+:functional
+set mode functional
+goto alpine
+:full
+set mode full
+goto alpine
+:shell
+set mode shell
+goto alpine
+
+:alpine
+kernel ${base}/alpine/vmlinuz-lts ${alpine_common} refurb_mode=${mode} || goto failed
+initrd ${base}/alpine/initramfs-lts || goto failed
+boot || goto failed
+
+:windows
+kernel ${base}/winpe/wimboot || goto failed
+initrd ${base}/winpe/BCD      BCD || goto failed
+initrd ${base}/winpe/boot.sdi boot.sdi || goto failed
+initrd ${base}/winpe/boot.wim boot.wim || goto failed
+boot || goto failed
+
+:memtest
+iseq ${platform} efi && kernel ${base}/memtest/memtest64.efi || kernel ${base}/memtest/memtest64.bin
+boot || goto failed
+
+:local
+echo Booting from local disk...
+sanboot --no-describe --drive 0x80 || exit
+
+:reboot
+reboot
+
+:poweroff
+poweroff
+
+:failed
+echo
+echo Boot failed. Check that the file exists under netboot/http on the server (run scripts/fetch-all.sh).
+prompt Press any key to return to the menu
+goto start

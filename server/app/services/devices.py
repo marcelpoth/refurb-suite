@@ -1,0 +1,156 @@
+"""Device lookup, creation and the inventory upsert used by the bench agent."""
+from __future__ import annotations
+
+import json
+import re
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..models import Component, Counter, Device, StatusEvent, utcnow
+from ..schemas import InventoryReport
+from . import grading
+
+# Serials that firmware vendors put in when they could not be bothered
+JUNK_SERIALS = {"", "0", "none", "default string", "to be filled by o.e.m.", "system serial number",
+                "not specified", "not applicable", "n/a", "123456789", "serial", "unknown"}
+
+
+def clean_serial(value: str | None) -> str | None:
+    if value is None:
+        return None
+    v = value.strip()
+    return None if v.lower() in JUNK_SERIALS else v
+
+
+def next_asset_tag(db: Session) -> str:
+    counter = db.get(Counter, "asset_tag", with_for_update=not settings.database_url.startswith("sqlite"))
+    if counter is None:
+        counter = Counter(name="asset_tag", value=0)
+        db.add(counter)
+        db.flush()
+    counter.value += 1
+    db.flush()
+    return f"{settings.asset_prefix}-{counter.value:05d}"
+
+
+def normalise_tag(tag: str) -> str:
+    """Accept 'yl-12', 'YL00012', '12' and return 'YL-00012'."""
+    t = tag.strip().upper()
+    m = re.fullmatch(rf"(?:{re.escape(settings.asset_prefix.upper())})?-?0*(\d+)", t)
+    if m:
+        return f"{settings.asset_prefix}-{int(m.group(1)):05d}"
+    return t
+
+
+def get_by_tag(db: Session, tag: str) -> Device | None:
+    return db.scalar(select(Device).where(Device.asset_tag == normalise_tag(tag)))
+
+
+def get_by_serial(db: Session, serial: str | None) -> Device | None:
+    serial = clean_serial(serial)
+    if not serial:
+        return None
+    return db.scalar(select(Device).where(func.lower(Device.serial) == serial.lower()))
+
+
+def find(db: Session, asset_tag: str | None = None, serial: str | None = None) -> Device | None:
+    dev = get_by_tag(db, asset_tag) if asset_tag else None
+    return dev or get_by_serial(db, serial)
+
+
+def create(db: Session, *, asset_tag: str | None = None, actor: str | None = None, **fields) -> Device:
+    tag = normalise_tag(asset_tag) if asset_tag else next_asset_tag(db)
+    fields["serial"] = clean_serial(fields.get("serial"))
+    dev = Device(asset_tag=tag, status="received", **{k: v for k, v in fields.items() if v is not None})
+    db.add(dev)
+    db.flush()
+    db.add(StatusEvent(device_id=dev.id, from_status=None, to_status="received", actor=actor, note="Created"))
+    return dev
+
+
+def set_status(db: Session, dev: Device, status: str, note: str | None = None, actor: str | None = None) -> None:
+    if dev.status == status:
+        return
+    db.add(StatusEvent(device_id=dev.id, from_status=dev.status, to_status=status, note=note, actor=actor))
+    dev.status = status
+
+
+def find_component_by_serial(db: Session, serial: str) -> Component | None:
+    serial = serial.strip()
+    if not serial:
+        return None
+    return db.scalar(select(Component).where(func.lower(Component.serial) == serial.lower()).order_by(Component.id.desc()))
+
+
+def apply_inventory(db: Session, report: InventoryReport, actor: str = "agent") -> tuple[Device, bool]:
+    """Create or update a device from an agent report. Returns (device, created)."""
+    dev = find(db, report.asset_tag, report.serial)
+    created = False
+    if dev is None:
+        dev = create(db, asset_tag=report.asset_tag, serial=report.serial, actor=actor)
+        created = True
+
+    for field in ("manufacturer", "model", "product_name", "chassis", "cpu", "ram_total_mb", "gpu", "screen",
+                  "has_tpm2", "secure_boot", "win11_capable"):
+        value = getattr(report, field)
+        if value is not None:
+            setattr(dev, field, value)
+    if report.serial and not dev.serial:
+        dev.serial = clean_serial(report.serial)
+
+    if report.oem_windows_key:
+        dev.oem_windows_key = report.oem_windows_key.strip().upper()
+        dev.oem_key_present = True
+        if dev.windows_plan == "none":
+            dev.windows_plan = "oem"
+    elif report.raw.get("msdm_checked"):
+        dev.oem_key_present = False
+
+    if report.battery and report.battery.health_percent is not None:
+        dev.battery_health = report.battery.health_percent
+
+    # Replace components wholesale: the agent sees the truth at boot time.
+    # Keep wipe records pointing at old disk rows by re-linking on serial afterwards.
+    old_disks = {c.serial.lower(): c for c in dev.components if c.kind == "disk" and c.serial}
+    for comp in list(dev.components):
+        db.delete(comp)
+    db.flush()
+
+    disks = []
+    for c in report.components:
+        comp = Component(device_id=dev.id, kind=c.kind, vendor=c.vendor, model=c.model, serial=clean_serial(c.serial),
+                         size=c.size, slot=c.slot, health_json=json.dumps(c.health) if c.health else None,
+                         attributes_json=json.dumps(c.attributes) if c.attributes else None)
+        db.add(comp)
+        if c.kind == "disk":
+            disks.append(comp)
+    db.flush()
+
+    # Re-attach wipe records to the new component rows
+    for comp in disks:
+        if comp.serial and comp.serial.lower() in old_disks:
+            old = old_disks[comp.serial.lower()]
+            for w in list(old.wipes):
+                w.component_id = comp.id
+
+    dev.storage_summary = ", ".join(f"{d.size_human} {('NVMe' if 'nvme' in (d.attributes.get('bus') or '').lower() else d.attributes.get('type') or '')}".strip() for d in disks) or None
+    dev.hardware_json = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)
+    dev.last_seen_at = utcnow()
+
+    if dev.status in ("received", "wiped"):
+        set_status(db, dev, "inventoried", note="Inventory received from bench agent", actor=actor)
+    grading.refresh_suggestion(dev)
+    db.flush()
+    return dev, created
+
+
+def recompute_wipe_status(db: Session, dev: Device, actor: str = "system") -> None:
+    """Mark the device wiped once every present disk has a successful wipe."""
+    disks = dev.disks
+    if not disks:
+        return
+    ok = all(any(w.status == "success" for w in d.wipes) for d in disks)
+    if ok and dev.status == "received":
+        set_status(db, dev, "wiped", note="All drives have a successful wipe certificate", actor=actor)

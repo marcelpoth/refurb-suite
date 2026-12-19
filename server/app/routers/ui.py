@@ -1,0 +1,262 @@
+"""HTML pages. Mobile-first, works as an installable web app on Android."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import segno
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..db import get_db
+from ..models import GRADES, STATUSES, WINDOWS_PLANS, Device, Photo, WipeRecord, utcnow
+from ..services import devices as devsvc
+from ..services import grading, medusa, wipe_import
+
+router = APIRouter()
+templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
+templates.env.globals.update(STATUSES=STATUSES, GRADES=GRADES, WINDOWS_PLANS=WINDOWS_PLANS, settings=settings,
+                             medusa_enabled=medusa.enabled)
+
+
+def render(request: Request, name: str, **ctx) -> HTMLResponse:
+    ctx["request"] = request
+    ctx.setdefault("flash", request.query_params.get("flash"))
+    return templates.TemplateResponse(request, name, ctx)
+
+
+def _dev_or_404(db: Session, tag: str) -> Device:
+    dev = devsvc.get_by_tag(db, tag)
+    if not dev:
+        raise HTTPException(404, "Unknown asset tag")
+    return dev
+
+
+def qr_svg(data: str, scale: int = 5) -> str:
+    return segno.make(data, error="m").svg_inline(scale=scale, border=1, dark="#000")
+
+
+@router.get("/", response_class=HTMLResponse)
+def index(request: Request, db: Session = Depends(get_db), status: str | None = None, q: str | None = None,
+          lot: str | None = None):
+    stmt = select(Device).order_by(Device.updated_at.desc()).limit(300)
+    if status:
+        stmt = stmt.where(Device.status == status)
+    if lot:
+        stmt = stmt.where(Device.lot == lot)
+    if q:
+        like = f"%{q}%"
+        stmt = stmt.where(Device.asset_tag.ilike(like) | Device.serial.ilike(like) | Device.model.ilike(like)
+                          | Device.manufacturer.ilike(like) | Device.cpu.ilike(like) | Device.lot.ilike(like))
+    devices = list(db.scalars(stmt))
+    counts = dict(db.execute(select(Device.status, func.count()).group_by(Device.status)).all())
+    unmatched = db.scalar(select(func.count()).select_from(WipeRecord).where(WipeRecord.device_id.is_(None)))
+    lots = [r[0] for r in db.execute(select(Device.lot).where(Device.lot.isnot(None)).distinct().order_by(Device.lot))]
+    return render(request, "index.html", devices=devices, counts=counts, status=status, q=q or "", lot=lot,
+                  lots=lots, unmatched=unmatched)
+
+
+@router.get("/scan", response_class=HTMLResponse)
+def scan(request: Request):
+    return render(request, "scan.html")
+
+
+@router.get("/go")
+def go(tag: str, db: Session = Depends(get_db)):
+    """Target of the QR code and the scanner: resolve whatever was scanned to a device page."""
+    m = re.search(r"tag=([A-Za-z0-9-]+)", tag)
+    tag = m.group(1) if m else tag
+    dev = devsvc.get_by_tag(db, tag)
+    if dev:
+        return RedirectResponse(f"/devices/{dev.asset_tag}", status_code=303)
+    return RedirectResponse(f"/devices/new?asset_tag={devsvc.normalise_tag(tag)}", status_code=303)
+
+
+@router.get("/devices/new", response_class=HTMLResponse)
+def new_device_form(request: Request, asset_tag: str | None = None, lot: str | None = None):
+    return render(request, "device_form.html", asset_tag=asset_tag or "", lot=lot or "")
+
+
+@router.post("/devices/new")
+def new_device(db: Session = Depends(get_db), asset_tag: str = Form(""), serial: str = Form(""),
+               manufacturer: str = Form(""), model: str = Form(""), chassis: str = Form(""), lot: str = Form(""),
+               purchase_price: str = Form(""), notes: str = Form(""), count: int = Form(1)):
+    if asset_tag and devsvc.get_by_tag(db, asset_tag):
+        raise HTTPException(409, "Asset tag already exists")
+    created = []
+    for _ in range(max(1, min(count, 100))):
+        dev = devsvc.create(db, asset_tag=asset_tag or None, serial=serial or None, manufacturer=manufacturer or None,
+                            model=model or None, chassis=chassis or None, lot=lot or None,
+                            purchase_price=float(purchase_price) if purchase_price else None, notes=notes or None,
+                            actor="ui")
+        created.append(dev.asset_tag)
+        asset_tag = ""
+    db.commit()
+    if len(created) > 1:
+        return RedirectResponse(f"/labels?tags={','.join(created)}", status_code=303)
+    return RedirectResponse(f"/devices/{created[0]}?flash=Created", status_code=303)
+
+
+@router.get("/devices/{tag}", response_class=HTMLResponse)
+def device_page(tag: str, request: Request, db: Session = Depends(get_db)):
+    dev = _dev_or_404(db, tag)
+    reasons = grading.refresh_suggestion(dev)
+    return render(request, "device.html", dev=dev, grade_reasons=reasons,
+                  qr=qr_svg(f"{settings.base_url}/go?tag={dev.asset_tag}", scale=3))
+
+
+@router.post("/devices/{tag}/edit")
+def edit_device(tag: str, db: Session = Depends(get_db), serial: str = Form(""), manufacturer: str = Form(""),
+                model: str = Form(""), chassis: str = Form(""), lot: str = Form(""), purchase_price: str = Form(""),
+                sale_price: str = Form(""), grade: str = Form(""), notes: str = Form(""), windows_plan: str = Form("none"),
+                windows_edition: str = Form(""), windows_product_key: str = Form(""), screen: str = Form("")):
+    dev = _dev_or_404(db, tag)
+    dev.serial = devsvc.clean_serial(serial) or dev.serial
+    dev.manufacturer, dev.model, dev.chassis = manufacturer or None, model or None, chassis or None
+    dev.lot, dev.notes, dev.screen = lot or None, notes or None, screen or None
+    dev.purchase_price = float(purchase_price) if purchase_price else None
+    dev.sale_price = float(sale_price) if sale_price else None
+    dev.grade = grade if grade in GRADES else None
+    dev.windows_plan = windows_plan if windows_plan in WINDOWS_PLANS else "none"
+    dev.windows_edition = windows_edition or None
+    dev.windows_product_key = windows_product_key.strip().upper() or None
+    db.commit()
+    return RedirectResponse(f"/devices/{dev.asset_tag}?flash=Saved", status_code=303)
+
+
+@router.post("/devices/{tag}/status")
+def ui_status(tag: str, db: Session = Depends(get_db), status: str = Form(...), note: str = Form("")):
+    dev = _dev_or_404(db, tag)
+    if status in STATUSES:
+        devsvc.set_status(db, dev, status, note or None, actor="ui")
+        db.commit()
+    return RedirectResponse(f"/devices/{dev.asset_tag}", status_code=303)
+
+
+@router.post("/devices/{tag}/photo")
+async def upload_photo(tag: str, db: Session = Depends(get_db), photo: UploadFile = File(...), caption: str = Form("")):
+    dev = _dev_or_404(db, tag)
+    data = await photo.read()
+    ext = Path(photo.filename or "img.jpg").suffix.lower() or ".jpg"
+    name = f"{dev.asset_tag}-{utcnow().strftime('%Y%m%d%H%M%S')}{ext}"
+    (settings.photos_dir / name).write_bytes(data)
+    db.add(Photo(device_id=dev.id, path=name, caption=caption or None))
+    db.commit()
+    return RedirectResponse(f"/devices/{dev.asset_tag}", status_code=303)
+
+
+@router.get("/photos/{name}")
+def photo(name: str):
+    p = settings.photos_dir / Path(name).name
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p)
+
+
+@router.post("/devices/{tag}/wipe-upload")
+async def ui_wipe_upload(tag: str, db: Session = Depends(get_db), files: list[UploadFile] = File(...)):
+    dev = _dev_or_404(db, tag)
+    for f in files:
+        stored = wipe_import.store_file(await f.read(), f.filename or "upload")
+        wipe_import.import_file(db, stored, source="upload", asset_tag=dev.asset_tag)
+    db.commit()
+    return RedirectResponse(f"/devices/{dev.asset_tag}?flash=Certificates+imported", status_code=303)
+
+
+@router.post("/devices/{tag}/medusa")
+def ui_medusa(tag: str, db: Session = Depends(get_db)):
+    dev = _dev_or_404(db, tag)
+    try:
+        result = medusa.create_draft(dev)
+    except Exception as exc:
+        return RedirectResponse(f"/devices/{dev.asset_tag}?flash=Medusa+error:+{str(exc)[:80]}", status_code=303)
+    devsvc.set_status(db, dev, "listed", note=f"Draft product {result['id']} created", actor="ui")
+    db.commit()
+    return RedirectResponse(f"/devices/{dev.asset_tag}?flash=Draft+created+in+Medusa", status_code=303)
+
+
+@router.get("/devices/{tag}/label", response_class=HTMLResponse)
+def label(tag: str, request: Request, db: Session = Depends(get_db)):
+    dev = _dev_or_404(db, tag)
+    return render(request, "labels.html", items=[(dev, qr_svg(f"{settings.base_url}/go?tag={dev.asset_tag}", 4))])
+
+
+@router.get("/labels", response_class=HTMLResponse)
+def labels(request: Request, db: Session = Depends(get_db), tags: str = "", lot: str | None = None):
+    devs: list[Device] = []
+    if tags:
+        for t in tags.split(","):
+            d = devsvc.get_by_tag(db, t)
+            if d:
+                devs.append(d)
+    elif lot:
+        devs = list(db.scalars(select(Device).where(Device.lot == lot).order_by(Device.asset_tag)))
+    return render(request, "labels.html",
+                  items=[(d, qr_svg(f"{settings.base_url}/go?tag={d.asset_tag}", 4)) for d in devs])
+
+
+@router.get("/certificates/{wipe_id}")
+def certificate(wipe_id: int, db: Session = Depends(get_db)):
+    w = db.get(WipeRecord, wipe_id)
+    if not w or not (w.pdf_path or w.log_path):
+        raise HTTPException(404)
+    p = Path(w.pdf_path or w.log_path)
+    return FileResponse(p, filename=p.name)
+
+
+@router.get("/wipes", response_class=HTMLResponse)
+def wipes(request: Request, db: Session = Depends(get_db)):
+    rows = list(db.scalars(select(WipeRecord).order_by(WipeRecord.created_at.desc()).limit(200)))
+    return render(request, "wipes.html", wipes=rows)
+
+
+@router.post("/wipes/{wipe_id}/link")
+def ui_link_wipe(wipe_id: int, db: Session = Depends(get_db), asset_tag: str = Form(...)):
+    w = db.get(WipeRecord, wipe_id)
+    dev = devsvc.get_by_tag(db, asset_tag)
+    if not w or not dev:
+        raise HTTPException(404)
+    w.device_id = dev.id
+    if w.drive_serial:
+        for c in dev.disks:
+            if c.serial and c.serial.lower() == w.drive_serial.lower():
+                w.component_id = c.id
+    db.flush()
+    db.refresh(dev)
+    devsvc.recompute_wipe_status(db, dev)
+    db.commit()
+    return RedirectResponse("/wipes?flash=Linked", status_code=303)
+
+
+@router.post("/wipes/scan")
+def ui_scan(db: Session = Depends(get_db)):
+    n = wipe_import.scan_incoming(db)
+    return RedirectResponse(f"/wipes?flash=Imported+{n}+files", status_code=303)
+
+
+@router.get("/test", response_class=HTMLResponse)
+def test_lookup(request: Request, db: Session = Depends(get_db), serial: str | None = None, tag: str | None = None):
+    dev = devsvc.find(db, tag, serial)
+    if dev:
+        return RedirectResponse(f"/test/{dev.asset_tag}", status_code=303)
+    return render(request, "test_lookup.html", serial=serial)
+
+
+@router.get("/test/{tag}", response_class=HTMLResponse)
+def functional_test(tag: str, request: Request, db: Session = Depends(get_db)):
+    dev = _dev_or_404(db, tag)
+    return render(request, "functional.html", dev=dev)
+
+
+@router.get("/lots", response_class=HTMLResponse)
+def lots(request: Request, db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(Device.lot, func.count(), func.sum(Device.purchase_price), func.sum(Device.sale_price),
+               func.sum(case((Device.status == "sold", 1), else_=0)))
+        .where(Device.lot.isnot(None)).group_by(Device.lot).order_by(Device.lot)
+    ).all()
+    return render(request, "lots.html", rows=rows)

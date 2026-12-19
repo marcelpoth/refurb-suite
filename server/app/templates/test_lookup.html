@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Functional test{% endblock %}
+{% block content %}
+<h1>Functional test</h1>
+{% if serial %}<p class="bad">No device with serial <span class="mono">{{ serial }}</span>. Run the Inventory entry first, or enter the asset tag.</p>{% endif %}
+<form method="get" action="/test" class="inline"><input name="tag" placeholder="YL-00012" autofocus><button>Start</button></form>
+{% endblock %}

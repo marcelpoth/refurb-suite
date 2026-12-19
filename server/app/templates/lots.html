@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Lots{% endblock %}
+{% block content %}
+<h1>Lots</h1>
+<table>
+<tr><th>Lot</th><th>Devices</th><th>Sold</th><th>Bought for</th><th>Priced at</th><th>Labels</th></tr>
+{% for lot, n, bought, priced, sold in rows %}
+<tr><td><a href="/?lot={{ lot }}">{{ lot }}</a></td><td>{{ n }}</td><td>{{ sold or 0 }}</td><td>{{ '%.0f'|format(bought or 0) }} kr</td><td>{{ '%.0f'|format(priced or 0) }} kr</td><td><a href="/labels?lot={{ lot }}">print</a></td></tr>
+{% else %}<tr><td colspan="6" class="muted">Give devices a lot name to group them here.</td></tr>{% endfor %}
+</table>
+{% endblock %}

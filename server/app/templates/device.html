@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+{% block title %}{{ dev.asset_tag }}{% endblock %}
+{% block content %}
+<div class="dev-head">
+  <div>
+    <h1>{{ dev.asset_tag }} <span class="status s-{{ dev.status }}">{{ dev.status.replace('_',' ') }}</span></h1>
+    <p class="sub">{{ dev.title }}{% if dev.serial %} · S/N {{ dev.serial }}{% endif %}{% if dev.lot %} · lot {{ dev.lot }}{% endif %}</p>
+  </div>
+  <a class="qr" href="/devices/{{ dev.asset_tag }}/label" title="Print label">{{ qr|safe }}</a>
+</div>
+
+<section class="grid2">
+  <div class="card">
+    <h2>Specs</h2>
+    <dl>
+      <dt>CPU</dt><dd>{{ dev.cpu or '–' }}</dd>
+      <dt>RAM</dt><dd>{% if dev.ram_total_mb %}{{ dev.ram_total_mb // 1024 }} GB{% else %}–{% endif %}</dd>
+      <dt>Storage</dt><dd>{{ dev.storage_summary or '–' }}</dd>
+      <dt>GPU</dt><dd>{{ dev.gpu or '–' }}</dd>
+      <dt>Screen</dt><dd>{{ dev.screen or '–' }}</dd>
+      <dt>Battery</dt><dd>{% if dev.battery_health is not none %}{{ dev.battery_health }} % of design{% else %}–{% endif %}</dd>
+      <dt>TPM 2.0 / Win 11</dt><dd>{{ 'yes' if dev.has_tpm2 else ('no' if dev.has_tpm2 is not none else '?') }} / {{ 'capable' if dev.win11_capable else ('not capable' if dev.win11_capable is not none else '?') }}</dd>
+      <dt>Windows key in firmware</dt><dd>{% if dev.oem_key_present %}yes ({{ dev.oem_windows_key[:5] }}-…){% else %}no{% endif %}</dd>
+      <dt>Last seen by agent</dt><dd>{{ dev.last_seen_at or 'never' }}</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2>Status</h2>
+    <form method="post" action="/devices/{{ dev.asset_tag }}/status" class="inline">
+      <select name="status">{% for s in STATUSES %}<option value="{{ s }}" {% if s == dev.status %}selected{% endif %}>{{ s.replace('_',' ') }}</option>{% endfor %}</select>
+      <input name="note" placeholder="note">
+      <button>Set</button>
+    </form>
+    <p>Suggested grade: <b>{{ dev.grade_suggested or '?' }}</b>{% if grade_reasons %} <small>({{ grade_reasons|join('; ') }})</small>{% endif %}</p>
+    <div class="actions">
+      <a class="btn" href="/test/{{ dev.asset_tag }}">Functional test</a>
+      <a class="btn" href="/devices/{{ dev.asset_tag }}/label">Label</a>
+      {% if medusa_enabled() %}
+      <form method="post" action="/devices/{{ dev.asset_tag }}/medusa" class="inline"><button {% if dev.medusa_product_id %}disabled title="already exported"{% endif %}>Create shop draft</button></form>
+      {% endif %}
+    </div>
+    {% if dev.medusa_product_id %}<p><small>Medusa product {{ dev.medusa_product_id }}</small></p>{% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <h2>Components</h2>
+  <table>
+    <tr><th>Kind</th><th>Vendor / model</th><th>Serial</th><th>Size</th><th>Health</th><th>Wipe</th></tr>
+    {% for c in dev.components %}
+    <tr>
+      <td>{{ c.kind }}</td><td>{{ c.vendor or '' }} {{ c.model or '' }}{% if c.slot %} <small>({{ c.slot }})</small>{% endif %}</td>
+      <td class="mono">{{ c.serial or '' }}</td><td>{{ c.size_human }}</td>
+      <td>{% for k, v in c.health.items() %}<small>{{ k }}: {{ v }}</small><br>{% endfor %}</td>
+      <td>{% if c.kind == 'disk' %}{% set ok = c.wipes|selectattr('status','equalto','success')|list %}{% if ok %}<span class="ok">wiped</span> <a href="/certificates/{{ ok[0].id }}">cert</a>{% else %}<span class="bad">not wiped</span>{% endif %}{% endif %}</td>
+    </tr>
+    {% else %}<tr><td colspan="6" class="muted">No inventory yet: boot the machine with the Inventory menu entry.</td></tr>{% endfor %}
+  </table>
+</section>
+
+<section class="grid2">
+  <div class="card">
+    <h2>Wipe certificates</h2>
+    <ul class="plain">
+    {% for w in dev.wipes %}<li><span class="{{ 'ok' if w.status == 'success' else 'bad' }}">{{ w.status }}</span> {{ w.drive_model or '' }} <span class="mono">{{ w.drive_serial or '' }}</span> {{ w.method or '' }} {{ w.finished_at or w.created_at }} {% if w.pdf_path or w.log_path %}<a href="/certificates/{{ w.id }}">open</a>{% endif %}</li>
+    {% else %}<li class="muted">None yet. ShredOS uploads them automatically; or add files here.</li>{% endfor %}
+    </ul>
+    <form method="post" action="/devices/{{ dev.asset_tag }}/wipe-upload" enctype="multipart/form-data" class="inline">
+      <input type="file" name="files" multiple accept=".pdf,.txt,.log"><button>Upload</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>Tests</h2>
+    <ul class="plain">
+    {% for t in dev.tests %}<li><span class="{{ 'ok' if t.status == 'pass' else ('bad' if t.status == 'fail' else 'muted') }}">{{ t.status }}</span> <b>{{ t.kind }}</b> {{ t.summary or '' }} <small>{{ t.finished_at or t.created_at }}</small>
+      {% if t.results %}<details><summary>details</summary><pre>{{ t.results|tojson(indent=1) }}</pre></details>{% endif %}</li>
+    {% else %}<li class="muted">No test results yet.</li>{% endfor %}
+    </ul>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Edit</h2>
+  <form method="post" action="/devices/{{ dev.asset_tag }}/edit" class="form cols">
+    <label>Serial <input name="serial" value="{{ dev.serial or '' }}"></label>
+    <label>Manufacturer <input name="manufacturer" value="{{ dev.manufacturer or '' }}"></label>
+    <label>Model <input name="model" value="{{ dev.model or '' }}"></label>
+    <label>Chassis <input name="chassis" value="{{ dev.chassis or '' }}"></label>
+    <label>Screen <input name="screen" value="{{ dev.screen or '' }}" placeholder='14" 1920x1080 IPS'></label>
+    <label>Lot <input name="lot" value="{{ dev.lot or '' }}"></label>
+    <label>Purchase price <input name="purchase_price" type="number" step="0.01" value="{{ dev.purchase_price or '' }}"></label>
+    <label>Sale price <input name="sale_price" type="number" step="0.01" value="{{ dev.sale_price or '' }}"></label>
+    <label>Grade <select name="grade"><option value="">– (suggested {{ dev.grade_suggested or '?' }})</option>{% for g in GRADES %}<option {% if g == dev.grade %}selected{% endif %}>{{ g }}</option>{% endfor %}</select></label>
+    <label>Windows plan <select name="windows_plan">{% for p in WINDOWS_PLANS %}<option value="{{ p }}" {% if p == dev.windows_plan %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+    <label>Windows edition <select name="windows_edition"><option value="">auto (from firmware key)</option><option {% if dev.windows_edition == 'Home' %}selected{% endif %}>Home</option><option {% if dev.windows_edition == 'Pro' %}selected{% endif %}>Pro</option></select></label>
+    <label>Purchased product key <input name="windows_product_key" value="{{ dev.windows_product_key or '' }}" placeholder="only when plan = purchased"></label>
+    <label class="wide">Notes <textarea name="notes" rows="3">{{ dev.notes or '' }}</textarea></label>
+    <button class="primary">Save</button>
+  </form>
+</section>
+
+<section class="grid2">
+  <div class="card">
+    <h2>Photos</h2>
+    <div class="photos">{% for p in dev.photos %}<a href="/photos/{{ p.path }}"><img src="/photos/{{ p.path }}" alt="{{ p.caption or '' }}"></a>{% endfor %}</div>
+    <form method="post" action="/devices/{{ dev.asset_tag }}/photo" enctype="multipart/form-data" class="inline">
+      <input type="file" name="photo" accept="image/*" capture="environment"><input name="caption" placeholder="caption"><button>Add</button>
+    </form>
+  </div>
+  <div class="card">
+    <h2>History</h2>
+    <ul class="plain">{% for e in dev.events %}<li><small>{{ e.at.strftime('%Y-%m-%d %H:%M') }}</small> {{ e.from_status or '·' }} → <b>{{ e.to_status }}</b> {{ e.note or '' }} <small>{{ e.actor or '' }}</small></li>{% endfor %}</ul>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,62 @@
+"""Runtime configuration. Every value can be set through the environment or a .env file."""
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="REFURB_", env_file=".env", extra="ignore")
+
+    # Storage
+    database_url: str = "sqlite:///./data/refurb.db"
+    data_dir: Path = Path("./data")
+
+    # Identity shown on labels, certificates and in Windows "Settings > About"
+    company_name: str = "Yardlo AB"
+    support_url: str = "https://yardlo.se"
+    base_url: str = "http://refurb.lan:8000"  # used inside QR codes
+    asset_prefix: str = "YL"
+
+    # Shared secret the bench agents send as X-Agent-Token. Empty = no check (trusted LAN only).
+    agent_token: str = ""
+
+    # Grading thresholds (battery health in percent of design capacity)
+    battery_grade_a: int = 85
+    battery_grade_b: int = 70
+    battery_grade_c: int = 50
+    ssd_wear_fail_percent: int = 90
+
+    # Medusa (webshop) export. Leave empty to disable.
+    medusa_url: str = ""
+    medusa_api_key: str = ""
+    medusa_sales_channel_id: str = ""
+    medusa_currency: str = "sek"
+
+    # Windows deployment defaults handed to WinPE
+    windows_default_edition: str = "Home"
+    windows_locale: str = "sv-SE"
+    windows_timezone: str = "W. Europe Standard Time"
+
+    # How often the incoming folder (FTP / USB drop) is scanned, in seconds. 0 disables.
+    incoming_scan_interval: int = 30
+
+    @property
+    def incoming_dir(self) -> Path:
+        return self.data_dir / "incoming"
+
+    @property
+    def certificates_dir(self) -> Path:
+        return self.data_dir / "certificates"
+
+    @property
+    def photos_dir(self) -> Path:
+        return self.data_dir / "photos"
+
+    @property
+    def processed_dir(self) -> Path:
+        return self.data_dir / "incoming-processed"
+
+
+settings = Settings()
+for _d in (settings.data_dir, settings.incoming_dir, settings.certificates_dir, settings.photos_dir, settings.processed_dir):
+    _d.mkdir(parents=True, exist_ok=True)

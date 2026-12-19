@@ -1,0 +1,56 @@
+# Windows 11 deployment
+
+## How it works
+
+1. iPXE loads WinPE over HTTP with wimboot (`boot.wim`, `BCD`, `boot.sdi` from `netboot/http/winpe`).
+2. `deploy.ps1` in WinPE reads the BIOS serial, asks the API `GET /api/deploy/plan?serial=…` and gets back: asset tag, plan
+   (`oem` / `purchased`), edition, product key (only for purchased), driver folder, locale, time zone, and whether to proceed.
+   The API refuses when the device is untested, failed a test, or is not Windows 11 capable. The operator can type `FORCE`.
+3. It maps `\\SERVER_IP\deploy`, picks the largest internal disk, chooses a UEFI (GPT) or BIOS (MBR) layout, fills in
+   `autounattend.template.xml` and runs `W:\win11\setup.exe /unattend:…` from the share.
+4. Setup installs, injects the model's driver pack, names the PC after the asset tag, and reboots into **audit mode**.
+5. In audit mode the unattend runs one command: download `http://SERVER_IP:HTTP_PORT/windows/audit.ps1` and run it. The script
+   installs every Windows Update (software and drivers, rebooting via RunOnce as needed), sets your company as OEM in
+   Settings → About, collects the battery report and activation state, posts `sealed` to the API, and runs
+   `sysprep /oobe /shutdown`. The device becomes `os_installed`.
+6. The customer powers on into the normal Windows first-run experience with Swedish locale preselected.
+
+## Licensing
+
+* **Firmware key (plan `oem`)**: machines sold with Windows 8 or newer have the key in the ACPI MSDM table. The Alpine agent
+  reads it and the device gets `oem_key_present`. Setup picks the matching edition and Windows activates online by itself.
+  Leave *Windows edition* on "auto" unless Setup stops at an edition prompt; then set Home or Pro explicitly.
+* **No firmware key, or you want Pro on a Home machine (plan `purchased`)**: enter the key on the device page. It is put in
+  the unattend file in WinPE's RAM disk only, never on the share. Microsoft's Registered Refurbisher Program sells
+  refurbisher licenses for exactly this case.
+* The audit script reports `Licensed` / `Notification` etc. per device so you can see what still needs a key before it ships.
+
+Not legal advice: check the current Microsoft refurbisher terms for Sweden before relying on the firmware-key route commercially.
+
+## One-time preparation (on your Windows PC)
+
+1. Install the **Windows ADK** and the **WinPE add-on** (same version) from Microsoft.
+2. Optional but recommended: download the vendors' WinPE driver packs (Dell "WinPE 11", HP "WinPE Driver Pack", Lenovo "WinPE drivers")
+   and extract them into `windows/winpe/drivers`. Without them WinPE may not see some NVMe drives or NICs.
+3. Run as Administrator:
+   ```powershell
+   cd windows\winpe
+   .\Build-WinPE.ps1 -ServerIp 192.168.1.10 -SmbPassword <SMB_PASSWORD from .env> -HttpPort <HTTP_PORT from .env>
+   ```
+   Copy `out\boot.wim`, `out\BCD`, `out\boot.sdi` to the server's `netboot/http/winpe/`.
+4. Download the Windows 11 ISO (Swedish or English, multi-edition) from Microsoft, mount it, and copy its **contents** to the
+   server's `netboot/smb/win11/` so that `netboot/smb/win11/setup.exe` exists. If `sources\install.esd` is larger than 4 GB that is fine on SMB.
+5. Driver packs: see `windows/drivers/README.md`. Start with the five models you see most.
+6. Copy `windows/audit/audit.ps1` to `netboot/http/windows/audit.ps1` after any edit (the repo ships them identical).
+
+## Operator notes
+
+* Bench machines need Secure Boot **off** to netboot (iPXE and the Linux agent are unsigned). The unattend sets the
+  `BypassSecureBootCheck` flag so Setup still runs; the customer can turn Secure Boot back on, and you may want to do so as
+  the last step before boxing. TPM and CPU requirements are not bypassed.
+* Intel VMD / RAID mode hides NVMe drives from WinPE and from ShredOS alike. Set SATA operation to AHCI in firmware.
+* A machine that was never booted with the Inventory entry gets a prompt for its asset tag in WinPE.
+* Hostname = asset tag without the dash (`YL00042`), so you can tell machines apart on the network while updates run.
+* The whole install incl. updates takes 25–60 minutes depending on disk and internet; nothing needs attention after pressing the menu entry.
+* Machines that fail Windows 11 requirements show *not capable* on the device page. Set their plan to `linux` and
+  use the Alpine shell entry or a Linux Mint ISO via Ventoy for now; a Linux install menu entry is the natural next addition.

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Scan{% endblock %}
+{% block content %}
+<h1>Scan a label</h1>
+<video id="v" playsinline muted class="viewfinder"></video>
+<p id="msg" class="muted">Point the camera at the QR code. Needs https or a trusted certificate; otherwise type the tag.</p>
+<form method="get" action="/go" class="inline"><input name="tag" placeholder="YL-00012 or 12" autofocus inputmode="numeric"><button>Open</button></form>
+{% endblock %}
+{% block scripts %}
+<script>
+(async () => {
+  const msg = document.getElementById('msg'), video = document.getElementById('v');
+  if (!('BarcodeDetector' in window) || !navigator.mediaDevices) { msg.textContent = 'No camera scanner in this browser. Type the tag below.'; video.remove(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    video.srcObject = stream; await video.play();
+    const det = new BarcodeDetector({ formats: ['qr_code', 'code_128', 'code_39'] });
+    const tick = async () => {
+      try { const codes = await det.detect(video); if (codes.length) { location.href = '/go?tag=' + encodeURIComponent(codes[0].rawValue); return; } } catch (e) {}
+      requestAnimationFrame(tick);
+    };
+    tick();
+  } catch (e) { msg.textContent = 'Camera unavailable (' + e.message + '). Type the tag below.'; video.remove(); }
+})();
+</script>
+{% endblock %}

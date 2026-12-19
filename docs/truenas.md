@@ -1,0 +1,112 @@
+# Running on TrueNAS SCALE
+
+Written against your box: TrueNAS 25.10, pool `storage`, apps under `/mnt/storage/appdata`, SMB service on, and the
+**netboot.xyz** app already running with host networking (it owns TFTP port 69 and your router most likely points
+PXE clients at it already). That changes two things compared with a plain Docker host:
+
+* **Keep netboot.xyz as the PXE entry point** and chain to the Refurb menu from it. No DHCP changes, no port fight.
+  The dnsmasq service in this project is not needed and is left out of the rendered YAML.
+* **Use TrueNAS's own SMB** for the Windows deploy share instead of a Samba container.
+
+The TrueNAS web UI uses ports 80/443, so the Refurb HTTP server runs on **8088** and HTTPS on **8443**.
+
+## 1. Datasets and files
+
+Two datasets exist (created through the TrueNAS connector on 2026-12-19):
+
+| Dataset | Mountpoint | Holds |
+|---------|------------|-------|
+| `storage/appdata/refurb` | `/mnt/storage/appdata/refurb` | this repository, the database files, certificates, photos, boot files |
+| `storage/appdata/refurb-deploy` | `/mnt/storage/appdata/refurb-deploy` | the SMB share `deploy`: `win11/` (extracted ISO) and `drivers/` |
+
+From the TrueNAS shell (System → Shell, or SSH as an admin user):
+
+```sh
+cd /mnt/storage/appdata/refurb
+git clone <this repo> .            # or copy the folder here over the Truenas-SMB share
+cp .env.example .env
+nano .env                          # SERVER_IP = the TrueNAS LAN IP, HTTP_PORT=8088, HTTPS_PORT=8443, POSTGRES_PASSWORD
+mkdir -p data netboot/nginx/certs /mnt/storage/appdata/refurb-deploy/win11 /mnt/storage/appdata/refurb-deploy/drivers
+```
+
+Fetch the boot files and build the agent overlay (uses Docker, which TrueNAS has):
+
+```sh
+docker run --rm -it -v "$PWD":/w -w /w/netboot/scripts alpine:3.21 sh -c \
+  'apk add --no-cache curl jq p7zip unzip tar python3 >/dev/null && sh fetch-all.sh'
+```
+
+## 2. Install the app
+
+Render the compose file with your values and the absolute paths TrueNAS needs:
+
+```sh
+python3 netboot/scripts/render-compose.py > refurb-truenas.yml
+cat refurb-truenas.yml
+```
+
+In the UI: **Apps → Discover Apps → ⋮ (top right) → Install via YAML**. Name `refurb`, paste the file, Save.
+After a minute **Apps → refurb** shows four containers running (db, api, init exited 0, http).
+The first start of `api` installs its Python packages into `data/pydeps` (30–60 s); later starts are instant.
+
+Open `http://<TrueNAS IP>:8000`. Phone: `https://<TrueNAS IP>:8443`.
+
+Set `BASE_URL=https://<TrueNAS IP>:8443` in `.env` and re-render + re-install the app if you want QR labels to open over HTTPS.
+
+## 3. Hook the menu into netboot.xyz
+
+Open the netboot.xyz config UI (`http://<TrueNAS IP>:31010`) and edit the local main menu `menu.ipxe`:
+
+```
+item refurb ${space} Refurb bench (wipe, inventory, test, install)
+```
+in the item list, and at the end:
+```
+:refurb
+chain http://<TrueNAS IP>:8088/boot.ipxe || goto menu
+```
+
+Save. Every machine that PXE-boots now sees "Refurb bench" in the netboot.xyz menu and lands in the Refurb menu.
+If you would rather skip netboot.xyz's menu entirely, set netboot.xyz's `boot.cfg` to chain to the same URL as its
+default, or make `refurb` the default item with `choose --default refurb --timeout 5000`.
+
+Why the ShredOS entry inside netboot.xyz did not work for you: it downloads the ~100 MB kernel from GitHub on every boot
+and has had BIOS-mode trouble. The Refurb menu serves it from the TrueNAS disk over the LAN.
+
+**Alternative without netboot.xyz**: stop the netboot.xyz app, set `PXE_MODE=dnsmasq` in `.env`, re-render, and
+remove the PXE options (66/67) from your router. The proxy-DHCP service then answers on its own.
+
+## 4. SMB share for Windows Setup
+
+The share `deploy` → `/mnt/storage/appdata/refurb-deploy` exists (created through the connector). Two things the
+connector cannot do, so they are yours:
+
+1. **Credentials → Users → Add**: user `deploy`, password = `SMB_PASSWORD` from `.env`, no home directory, "SMB user" ticked.
+2. **Datasets → refurb-deploy → Edit permissions**: give `deploy` read access (read-only is enough for WinPE; give your own
+   user write access so you can copy files in from Windows).
+
+Copy the Windows 11 ISO contents into `\\<TrueNAS IP>\deploy\win11\` (so `win11\setup.exe` exists) and driver packs into
+`\\<TrueNAS IP>\deploy\drivers\<Vendor>\<Model>\` (see `windows/drivers/README.md`; pass `-Share \\<TrueNAS IP>\deploy\drivers`
+to the download scripts).
+
+The WinPE image built with `Build-WinPE.ps1 -ServerIp <TrueNAS IP> -SmbPassword <SMB_PASSWORD> -HttpPort 8088`
+maps `\\<TrueNAS IP>\deploy` with that user.
+
+## 5. Optional FTP drop for ShredOS
+
+TrueNAS has an FTP service (System → Services → FTP). If you use `shredos_output=ftp:…` instead of the post-wipe hook,
+point it at a local user whose home is `/mnt/storage/appdata/refurb/data/incoming`; the API imports from there every 30 s.
+
+## Updating
+
+```sh
+cd /mnt/storage/appdata/refurb && git pull
+python3 netboot/scripts/render-compose.py > refurb-truenas.yml
+```
+Then **Apps → refurb → Edit**, paste the new YAML, Save (a plain restart is enough when only code under `server/` changed,
+since it is bind-mounted).
+
+## Backups
+
+Snapshot `storage/appdata/refurb` (and `refurb-deploy` if you care about the ISO and driver packs) with a periodic snapshot task: it holds the database files, certificates, photos and
+the boot files. Replicate it with the rest of `appdata` to the `Test` pool as you already do.

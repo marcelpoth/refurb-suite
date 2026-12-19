@@ -1,0 +1,60 @@
+# Refurb Suite
+
+Everything a small used-computer refurbisher needs on one LAN server: a netboot menu for the bench,
+automatic data-wipe certificates, hardware inventory that the machines upload themselves, burn-in and
+guided functional tests, unattended Windows 11 installs, grading, QR labels, and a one-click draft
+product in the Medusa webshop.
+
+```
+                    ┌──────────────────────── bench LAN ─────────────────────────┐
+  laptop boots ───▶ │ PXE  ▶ iPXE menu ▶ ShredOS      ──wipe cert──▶             │
+  from network      │              ▶ Alpine agent  ──specs/tests──▶  inventory   │ ◀── phone / browser
+                    │              ▶ WinPE + Setup ──status──────▶  API + DB     │ ──draft──▶ Medusa shop
+                    └────────────────────────────────────────────────────────────┘
+```
+
+## What is in here
+
+| Folder      | What                                                                                           |
+|-------------|------------------------------------------------------------------------------------------------|
+| `server/`   | Inventory API + web app (FastAPI, PostgreSQL). Devices, components, wipe records, tests, labels, Medusa export. |
+| `docker-compose.truenas.yml` | Variant for TrueNAS custom apps (no builds, no Samba, chains from netboot.xyz). |
+| `netboot/`  | Proxy-DHCP/TFTP (dnsmasq), iPXE menu, nginx file server with Alpine package cache and HTTPS front, SMB share for Windows Setup, ShredOS post-wipe hook, download scripts. |
+| `agent/`    | The Alpine Linux bench agent: inventory collection, burn-in, browser kiosk for the functional test. Packaged as an Alpine overlay, no custom ISO. |
+| `windows/`  | WinPE build script, WinPE deploy script, unattend template, audit-mode script, driver pack downloaders. |
+| `docs/`     | Setup guide, bench workflow, Windows deployment details, and the list of things only you can do. |
+
+## Quick start
+
+1. Copy `.env.example` to `.env`, set `SERVER_IP` to the fixed LAN IP of the server.
+2. `docker compose up -d --build`  → web app on `http://SERVER_IP:8000`, HTTPS on 443, netboot on 80/TFTP/proxy-DHCP.
+3. Fetch the boot files (run on the server):
+   ```sh
+   docker run --rm -it -v "$PWD":/w -w /w/netboot/scripts alpine:3.21 sh -c \
+     'apk add --no-cache curl jq p7zip unzip tar python3 >/dev/null && sh fetch-all.sh'
+   ```
+4. Turn off Secure Boot on a bench machine, boot it from the network, pick **Inventory**. It shows up in the web app.
+5. For Windows installs, build WinPE once on a Windows PC (`windows/winpe/Build-WinPE.ps1`) and drop the extracted Windows 11 ISO in `netboot/smb/win11`. See `docs/windows.md`.
+
+Full details: [docs/setup.md](docs/setup.md). Running it as a TrueNAS app: [docs/truenas.md](docs/truenas.md). What you must do yourself: [docs/your-todo.md](docs/your-todo.md).
+
+## Bench workflow
+
+```
+book in (QR label) → Wipe (ShredOS) → Inventory + Burn-in + Functional (one boot) → grade & price → Install Windows → Ready → Shop draft → Sold
+```
+
+Each step reports into the inventory on its own; statuses move automatically (received → wiped → inventoried → tested → os_installed), and the operator sets ready/listed/sold. A failing test parks the machine in `needs_repair` and blocks the Windows install until someone overrides.
+
+## Development
+
+```sh
+cd server
+python -m venv .venv && .venv/Scripts/activate      # or source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest
+uvicorn app.main:app --reload                       # uses SQLite in ./data by default
+```
+
+The agent (`agent/overlay/usr/local/bin/refurb-agent`) is plain Python 3 with no dependencies and can be run on any Linux box with
+`refurb_server=... refurb_mode=inventory` in place of the kernel command line by editing the `OPTS` defaults.

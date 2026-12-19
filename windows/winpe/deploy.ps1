@@ -1,0 +1,118 @@
+# Runs inside WinPE (started by startnet.cmd). Asks the inventory server what to do with this machine,
+# then launches Windows Setup unattended from the SMB share with drivers for this model.
+$ErrorActionPreference = 'Continue'
+$cfg = Get-Content X:\Deploy\config.json | ConvertFrom-Json
+function Say($m, $c = 'Cyan') { Write-Host "[refurb] $m" -ForegroundColor $c }
+function Post($path, $body) { try { Invoke-RestMethod -Method Post -Uri "$($cfg.api)$path" -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 5) -TimeoutSec 20 | Out-Null } catch { Say "POST $path failed: $_" Yellow } }
+function Coalesce($a, $b) { if ($null -ne $a -and "$a" -ne '') { $a } else { $b } }
+
+Say "Waiting for network..."
+$serial = (Get-CimInstance Win32_BIOS).SerialNumber.Trim()
+$deadline = (Get-Date).AddMinutes(3)
+$health = $null
+do { try { $health = Invoke-RestMethod "$($cfg.api)/api/health" -TimeoutSec 5 } catch { Start-Sleep 3 } } while (-not $health -and (Get-Date) -lt $deadline)
+if (-not $health) { Say "Server $($cfg.api) not reachable. Check cable/DHCP. Dropping to a prompt." Red; cmd /k; exit }
+
+Say "Asking for deployment plan for serial $serial"
+$plan = $null
+try { $plan = Invoke-RestMethod "$($cfg.api)/api/deploy/plan?serial=$([uri]::EscapeDataString($serial))" } catch {
+  if ($_.Exception.Response.StatusCode.value__ -eq 404) {
+    Say "This machine is not in the inventory. Boot the Inventory entry first, or type an asset tag." Yellow
+    $tag = Read-Host "Asset tag (blank to abort)"
+    if ($tag) { try { $plan = Invoke-RestMethod "$($cfg.api)/api/deploy/plan?asset_tag=$tag&serial=$([uri]::EscapeDataString($serial))" } catch { Say "$_" Red } }
+  } else { Say "$_" Red }
+}
+if (-not $plan) { Say "No plan. Press any key to reboot."; [void][Console]::ReadKey(); wpeutil reboot; exit }
+Say ("Plan for {0}: {1} / edition {2} / drivers {3} / proceed {4} {5}" -f $plan.asset_tag, $plan.plan, (Coalesce $plan.edition 'auto from firmware key'), $plan.driver_folder, $plan.proceed, $plan.reason)
+if (-not $plan.proceed) {
+  $a = Read-Host "Server says do not proceed. Type FORCE to install anyway, anything else to reboot"
+  if ($a -ne 'FORCE') { wpeutil reboot; exit }
+  $plan = Invoke-RestMethod "$($cfg.api)/api/deploy/plan?asset_tag=$($plan.asset_tag)&force=true"
+}
+Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'winpe_start'; details = @{ serial = $serial } }
+
+Say "Mapping $($cfg.share)"
+cmd /c "net use W: $($cfg.share) /user:$($cfg.smb_user) $($cfg.smb_password) /persistent:no" | Out-Null
+if (-not (Test-Path 'W:\win11\setup.exe')) { Say "W:\win11\setup.exe missing: put the extracted Windows 11 ISO in netboot/smb/win11 on the server." Red; cmd /k; exit }
+
+# Pick the target disk: largest fixed, non-USB disk
+$disk = Get-Disk | Where-Object { $_.BusType -ne 'USB' -and $_.Size -gt 60GB } | Sort-Object Size -Descending | Select-Object -First 1
+if (-not $disk) { Say "No internal disk found (VMD/RAID mode? set SATA to AHCI in firmware)." Red; cmd /k; exit }
+$uefi = (Get-ItemProperty HKLM:\System\CurrentControlSet\Control).PEFirmwareType -eq 2
+$fw = if ($uefi) { 'UEFI' } else { 'BIOS' }
+Say ("Target disk {0}: {1} {2:N0} GB, firmware {3}" -f $disk.Number, $disk.FriendlyName, ($disk.Size/1GB), $fw)
+
+# Driver folder: exact, then prefix match (Lenovo machine types share packs), then _generic
+$driverPath = $null
+if ($plan.driver_folder) {
+  $vendorDir = Join-Path 'W:\drivers' ($plan.driver_folder.Split('/')[0])
+  $want = $plan.driver_folder.Split('/')[1]
+  $exact = Join-Path 'W:\drivers' $plan.driver_folder
+  if (Test-Path $exact) { $driverPath = $exact }
+  elseif (Test-Path $vendorDir) {
+    $cand = Get-ChildItem $vendorDir -Directory | Where-Object { $want.StartsWith($_.Name.Substring(0, [Math]::Min(4, $_.Name.Length))) -or $_.Name.StartsWith($want) } | Select-Object -First 1
+    if ($cand) { $driverPath = $cand.FullName }
+  }
+}
+if (-not $driverPath -and (Test-Path 'W:\drivers\_generic')) { $driverPath = 'W:\drivers\_generic' }
+Say ("Drivers: {0}" -f (Coalesce $driverPath 'none (Windows Update will have to do)'))
+
+# Build the unattend file
+$xml = Get-Content X:\Deploy\autounattend.template.xml -Raw
+if ($uefi) {
+$diskConfig = @"
+<Disk wcm:action="add"><DiskID>$($disk.Number)</DiskID><WillWipeDisk>true</WillWipeDisk>
+  <CreatePartitions>
+    <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>260</Size></CreatePartition>
+    <CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition>
+    <CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
+  </CreatePartitions>
+  <ModifyPartitions>
+    <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format><Label>System</Label></ModifyPartition>
+    <ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition>
+  </ModifyPartitions></Disk>
+"@
+$installTo = "<DiskID>$($disk.Number)</DiskID><PartitionID>3</PartitionID>"
+} else {
+$diskConfig = @"
+<Disk wcm:action="add"><DiskID>$($disk.Number)</DiskID><WillWipeDisk>true</WillWipeDisk>
+  <CreatePartitions>
+    <CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Size>500</Size></CreatePartition>
+    <CreatePartition wcm:action="add"><Order>2</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
+  </CreatePartitions>
+  <ModifyPartitions>
+    <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>NTFS</Format><Label>System</Label><Active>true</Active></ModifyPartition>
+    <ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>2</PartitionID><Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter></ModifyPartition>
+  </ModifyPartitions></Disk>
+"@
+$installTo = "<DiskID>$($disk.Number)</DiskID><PartitionID>2</PartitionID>"
+}
+$imageSelect = ''
+$keyXml = ''
+if ($plan.plan -eq 'purchased' -and $plan.product_key) {
+  $keyXml = "<ProductKey><Key>$($plan.product_key)</Key><WillShowUI>OnError</WillShowUI></ProductKey>"
+} elseif ($plan.edition) {
+  $imageSelect = "<InstallFrom><MetaData wcm:action=`"add`"><Key>/IMAGE/NAME</Key><Value>Windows 11 $($plan.edition)</Value></MetaData></InstallFrom>"
+}
+# else: OEM key in firmware, no edition forced -> Setup picks the edition that matches the embedded key
+$driverXml = ''
+if ($driverPath) {
+  $driverXml = "<component name=`"Microsoft-Windows-PnpCustomizationsWinPE`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`" xmlns:wcm=`"http://schemas.microsoft.com/WMIConfig/2002/State`"><DriverPaths><PathAndCredentials wcm:action=`"add`" wcm:keyValue=`"1`"><Path>$driverPath</Path><Credentials><Domain>$($cfg.server_ip)</Domain><Username>$($cfg.smb_user)</Username><Password>$($cfg.smb_password)</Password></Credentials></PathAndCredentials></DriverPaths></component>"
+}
+$auditCmd = "powershell -NoProfile -ExecutionPolicy Bypass -Command `"New-Item -ItemType Directory C:\Refurb -Force | Out-Null; `$u='http://$($cfg.server_ip):$($cfg.http_port)/windows/audit.ps1'; for(`$i=0;`$i -lt 90;`$i++){try{Invoke-WebRequest `$u -OutFile C:\Refurb\audit.ps1 -UseBasicParsing; break}catch{Start-Sleep 5}}; &amp; C:\Refurb\audit.ps1 -Server '$($cfg.api)' -AssetTag '$($plan.asset_tag)' -Company '$($plan.company_name)' -SupportUrl '$($plan.support_url)' -Model '$($plan.manufacturer) $($plan.product_name)'`""
+$xml = $xml.Replace('__DISK_CONFIGURATION__', $diskConfig).Replace('__INSTALL_TO__', $installTo).Replace('__IMAGE_SELECT__', $imageSelect)
+$xml = $xml.Replace('__PRODUCT_KEY__', $keyXml).Replace('__DRIVER_PATHS__', $driverXml).Replace('__HOSTNAME__', $plan.hostname)
+$xml = $xml.Replace('__LOCALE__', $plan.locale).Replace('__TIMEZONE__', $plan.timezone).Replace('__COMPANY__', [System.Security.SecurityElement]::Escape($plan.company_name))
+$xml = $xml.Replace('__AUDIT_COMMAND__', $auditCmd)
+Set-Content X:\unattend.xml $xml -Encoding UTF8
+Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'setup_started'; edition = $plan.edition; details = @{ disk = $disk.FriendlyName; uefi = $uefi; drivers = $driverPath } }
+
+Say "Starting Windows Setup. The machine reboots into audit mode on its own; the audit script finishes the job." Green
+$p = Start-Process -Wait -PassThru -FilePath 'W:\win11\setup.exe' -ArgumentList '/unattend:X:\unattend.xml', '/noreboot', '/eula', 'accept'
+if ($p.ExitCode -ne 0) {
+  $errlog = (Get-Content X:\Windows\Panther\setuperr.log -ErrorAction SilentlyContinue | Select-Object -Last 30) -join "`n"
+  Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'failed'; details = @{ error = "setup.exe exit $($p.ExitCode)"; log = $errlog } }
+  Say "Setup failed (exit $($p.ExitCode)). See X:\Windows\Panther\setuperr.log" Red; cmd /k; exit
+}
+Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'applied'; details = @{} }
+wpeutil reboot

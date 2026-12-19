@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Functional test {{ dev.asset_tag }}</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/functional.css">
+</head>
+<body class="kiosk" data-tag="{{ dev.asset_tag }}" data-serial="{{ dev.serial or '' }}">
+<header class="top"><span class="brand">Functional test</span><span class="tag big">{{ dev.asset_tag }}</span><span class="muted">{{ dev.title }}</span></header>
+<main id="app"></main>
+<div id="overlay" hidden></div>
+<script src="/static/functional.js"></script>
+</body></html>

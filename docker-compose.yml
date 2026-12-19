@@ -1,0 +1,108 @@
+# Refurb Suite: inventory server + netboot server in one stack.
+# Copy .env.example to .env and edit before `docker compose up -d`.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: refurb
+      POSTGRES_USER: refurb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-refurb}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U refurb"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: ./server
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      REFURB_DATABASE_URL: postgresql+psycopg://refurb:${POSTGRES_PASSWORD:-refurb}@db:5432/refurb
+      REFURB_DATA_DIR: /data
+      REFURB_COMPANY_NAME: ${COMPANY_NAME:-Yardlo AB}
+      REFURB_SUPPORT_URL: ${SUPPORT_URL:-https://yardlo.se}
+      REFURB_BASE_URL: ${BASE_URL:-http://${SERVER_IP:-192.168.1.10}:8000}
+      REFURB_ASSET_PREFIX: ${ASSET_PREFIX:-YL}
+      REFURB_AGENT_TOKEN: ${AGENT_TOKEN:-}
+      REFURB_MEDUSA_URL: ${MEDUSA_URL:-}
+      REFURB_MEDUSA_API_KEY: ${MEDUSA_API_KEY:-}
+      REFURB_MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+      REFURB_WINDOWS_LOCALE: ${WINDOWS_LOCALE:-sv-SE}
+      REFURB_WINDOWS_TIMEZONE: ${WINDOWS_TIMEZONE:-W. Europe Standard Time}
+    volumes:
+      - ./data:/data
+    ports:
+      - "8000:8000"
+
+  # Serves the iPXE menu, kernels, Alpine overlay, WinPE and the HTTPS front for the phone app.
+  http:
+    build: ./netboot/nginx
+    restart: unless-stopped
+    depends_on: [api]
+    environment:
+      SERVER_IP: ${SERVER_IP:-192.168.1.10}
+      HTTP_PORT: ${HTTP_PORT:-80}
+      ALPINE_VERSION: ${ALPINE_VERSION:-3.21}
+    volumes:
+      - ./netboot/http:/srv/http:ro
+      - ./netboot/nginx/certs:/etc/nginx/certs
+      - apkcache:/var/cache/nginx/alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+
+  # Proxy-DHCP + TFTP: answers only PXE clients, leaves address handing to your existing router.
+  pxe:
+    image: alpine:3.21
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    environment:
+      SERVER_IP: ${SERVER_IP:-192.168.1.10}
+      HTTP_PORT: ${HTTP_PORT:-80}
+    volumes:
+      - ./netboot/dnsmasq:/etc/dnsmasq.d:ro
+      - ./netboot/http/ipxe:/srv/tftp:ro
+    command: >
+      sh -c "apk add --no-cache dnsmasq >/dev/null &&
+             sed -e \"s/__SERVER_IP__/$$SERVER_IP/g\" -e \"s/__HTTP_PORT__/$$HTTP_PORT/g\" /etc/dnsmasq.d/dnsmasq.conf.template > /tmp/dnsmasq.conf &&
+             exec dnsmasq --keep-in-foreground --log-facility=- --conf-file=/tmp/dnsmasq.conf"
+
+  # Windows Setup is run from this read-only share by WinPE. Put the extracted Windows 11 ISO in netboot/smb/win11.
+  smb:
+    image: dperson/samba
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Stockholm
+    volumes:
+      - ./netboot/smb:/share:ro
+    ports:
+      - "445:445"
+    command: >
+      -p -n
+      -u "deploy;${SMB_PASSWORD:-deploy}"
+      -s "deploy;/share;yes;yes;no;deploy;none"
+      -g "server min protocol = SMB2"
+
+  # Optional FTP drop for ShredOS shredos_output=ftp:... if you prefer that to the post-wipe hook.
+  ftp:
+    image: delfer/alpine-ftp-server
+    restart: unless-stopped
+    environment:
+      USERS: "shredos|${FTP_PASSWORD:-shredos}|/ftp/incoming"
+      ADDRESS: ${SERVER_IP:-192.168.1.10}
+    volumes:
+      - ./data/incoming:/ftp/incoming
+    ports:
+      - "21:21"
+      - "21000-21010:21000-21010"
+    profiles: [ftp]
+
+volumes:
+  pgdata:
+  apkcache:

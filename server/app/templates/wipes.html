@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Wipes{% endblock %}
+{% block content %}
+<h1>Wipe certificates</h1>
+<form method="post" action="/wipes/scan" class="inline"><button>Import incoming folder now</button> <small class="muted">FTP drop and USB copies land in data/incoming and are imported every {{ settings.incoming_scan_interval }} s.</small></form>
+<table>
+<tr><th>When</th><th>Drive</th><th>Serial</th><th>Status</th><th>Source</th><th>Device</th><th></th></tr>
+{% for w in wipes %}
+<tr>
+  <td><small>{{ (w.finished_at or w.created_at).strftime('%Y-%m-%d %H:%M') }}</small></td>
+  <td>{{ w.drive_model or '' }}</td><td class="mono">{{ w.drive_serial or '' }}</td>
+  <td><span class="{{ 'ok' if w.status == 'success' else 'bad' }}">{{ w.status }}</span></td>
+  <td>{{ w.source }}{% if w.system_serial %}<br><small>host {{ w.system_serial }}</small>{% endif %}</td>
+  <td>{% if w.device %}<a href="/devices/{{ w.device.asset_tag }}">{{ w.device.asset_tag }}</a>{% else %}
+    <form method="post" action="/wipes/{{ w.id }}/link" class="inline"><input name="asset_tag" placeholder="YL-00012" size="9"><button>Link</button></form>{% endif %}</td>
+  <td>{% if w.pdf_path or w.log_path %}<a href="/certificates/{{ w.id }}">open</a>{% endif %}</td>
+</tr>
+{% else %}<tr><td colspan="7" class="muted">No wipe records yet.</td></tr>{% endfor %}
+</table>
+{% endblock %}

@@ -1,0 +1,107 @@
+"""End-to-end: book in, wipe certificate, inventory, tests, deploy plan, UI pages."""
+from .conftest import SAMPLE_INVENTORY, SAMPLE_NWIPE_LOG
+
+
+def test_health(client):
+    assert client.get("/api/health").json()["ok"] is True
+
+
+def test_agent_token_required(client):
+    r = client.post("/api/ingest/inventory", json=SAMPLE_INVENTORY, headers={"X-Agent-Token": "wrong"})
+    assert r.status_code == 401
+
+
+def test_inventory_creates_device_and_wipe_matches(client):
+    # 1. the agent reports a machine nobody has booked in yet
+    r = client.post("/api/ingest/inventory", json=SAMPLE_INVENTORY)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["created"] is True
+    tag = body["asset_tag"]
+    assert tag.startswith("YL-")
+    dev = client.get(f"/api/devices/{tag}").json()
+    assert dev["status"] == "inventoried"
+    assert dev["oem_key_present"] is True
+    assert dev["windows_plan"] == "oem"
+    assert dev["battery_health"] == 82
+    assert dev["grade_suggested"] == "B"  # battery 82 % is under the A threshold of 85
+    assert dev["storage_summary"].startswith("256 GB")
+    assert len([c for c in dev["components"] if c["kind"] == "disk"]) == 1
+
+    # 2. ShredOS post-wipe hook uploads a log for that drive
+    r = client.put("/api/ingest/wipe-file", content=SAMPLE_NWIPE_LOG.encode(),
+                   headers={"X-Filename": "nwipe_log.txt", "X-System-Serial": "5CG1234ABC"})
+    assert r.status_code == 200, r.text
+    rec = r.json()["records"][0]
+    assert rec["status"] == "success"
+    assert rec["drive_serial"] == "S4ELNX0M123456"
+    assert rec["matched_device"] == tag
+    dev = client.get(f"/api/devices/{tag}").json()
+    assert dev["wipes"][0]["status"] == "success"
+    assert dev["wipes"][0]["method"] if "method" in dev["wipes"][0] else True
+
+    # 3. burn-in and functional tests pass -> tested
+    r = client.post("/api/ingest/test", json={"serial": "5CG1234ABC", "kind": "burnin", "status": "pass",
+                                               "summary": "30 min, max 81 C", "results": {"max_temp_c": 81}})
+    assert r.status_code == 200
+    assert r.json()["status"] == "inventoried"
+    r = client.post("/api/ingest/test", json={"asset_tag": tag, "kind": "functional", "status": "pass",
+                                               "results": {"screen": {"result": "pass"}, "keyboard": {"result": "pass"}}})
+    assert r.json()["status"] == "tested"
+
+    # 4. WinPE asks for a plan
+    r = client.get("/api/deploy/plan", params={"serial": "5CG1234ABC"})
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert plan["proceed"] is True
+    assert plan["plan"] == "oem"
+    assert plan["product_key"] is None  # OEM machines activate from firmware
+    assert plan["hostname"] == tag.replace("-", "")
+    assert plan["driver_folder"] == "HP/HP_EliteBook_840_G6"
+
+    # 5. audit script reports sealed
+    r = client.post("/api/ingest/windows", json={"serial": "5CG1234ABC", "stage": "sealed", "edition": "Pro",
+                                                  "activation": "Licensed", "details": {"updates": 12}})
+    assert r.json()["status"] == "os_installed"
+
+    # 6. UI pages render
+    for path in ("/", f"/devices/{tag}", f"/devices/{tag}/label", "/wipes", "/lots", "/scan", f"/test/{tag}", "/labels?tags=" + tag):
+        r = client.get(path)
+        assert r.status_code == 200, path
+    assert tag in client.get("/").text
+    assert client.get(f"/go?tag={tag}", follow_redirects=False).status_code == 303
+
+
+def test_failed_functional_marks_needs_repair(client):
+    r = client.post("/api/devices", json={"manufacturer": "Lenovo", "model": "T480", "serial": "PF1ABC"})
+    tag = r.json()["asset_tag"]
+    r = client.post("/api/ingest/test", json={"asset_tag": tag, "kind": "functional", "status": "fail",
+                                               "summary": "Failed: Keyboard", "results": {"keyboard": {"result": "fail"}}})
+    assert r.json()["status"] == "needs_repair"
+    plan = client.get("/api/deploy/plan", params={"asset_tag": tag}).json()
+    assert plan["proceed"] is False
+
+
+def test_unmatched_wipe_can_be_linked(client):
+    log = SAMPLE_NWIPE_LOG.replace("S4ELNX0M123456", "UNKNOWNSERIAL1")
+    r = client.put("/api/ingest/wipe-file", content=log.encode(), headers={"X-Filename": "x.txt"})
+    rec = r.json()["records"][0]
+    assert rec["matched_device"] is None
+    assert any(w["id"] == rec["id"] for w in client.get("/api/wipes/unmatched").json())
+    tag = client.post("/api/devices", json={"model": "Orphan"}).json()["asset_tag"]
+    r = client.post(f"/api/wipes/{rec['id']}/link", params={"asset_tag": tag})
+    assert r.json()["ok"] is True
+    assert client.get(f"/api/devices/{tag}").json()["wipes"][0]["drive_serial"] == "UNKNOWNSERIAL1"
+
+
+def test_tag_normalisation(client):
+    tag = client.post("/api/devices", json={"asset_tag": "yl-7"}).json()["asset_tag"]
+    assert tag == "YL-00007"
+    assert client.get("/api/devices/7").status_code == 200
+    assert client.get("/api/devices/YL00007").status_code == 200
+
+
+def test_bulk_intake_ui(client):
+    r = client.post("/devices/new", data={"count": "3", "lot": "lot-x"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/labels?tags=")
+    assert len(client.get("/api/devices", params={"lot": "lot-x"}).json()) == 3

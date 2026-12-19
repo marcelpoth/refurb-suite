@@ -1,0 +1,47 @@
+# Netboot file server + HTTPS front for the inventory app.
+proxy_cache_path /var/cache/nginx/alpine levels=1:2 keys_zone=alpine:10m max_size=4g inactive=90d use_temp_path=off;
+
+server {
+    listen 80;
+    server_name _;
+    sendfile on;
+    tcp_nopush on;
+
+    # iPXE menu with the server IP filled in
+    location = /boot.ipxe { root /srv/generated; default_type text/plain; }
+
+    # kernels, overlays, WinPE, memtest, scripts
+    location / { root /srv/http; autoindex on; }
+
+    # Caching mirror of the Alpine package repository: first boot downloads, later boots are LAN speed.
+    location /alpine-mirror/ {
+        proxy_pass https://dl-cdn.alpinelinux.org/alpine/;
+        proxy_ssl_server_name on;
+        proxy_set_header Host dl-cdn.alpinelinux.org;
+        proxy_cache alpine;
+        proxy_cache_valid 200 90d;
+        proxy_cache_valid 404 1m;
+        proxy_cache_use_stale error timeout updating;
+        proxy_ignore_headers Cache-Control Expires;
+        add_header X-Cache $upstream_cache_status;
+    }
+
+    # Same-origin access to the API from bench machines over plain http
+    location /api/ { proxy_pass http://api:8000; proxy_set_header Host $host; client_max_body_size 200m; }
+}
+
+# HTTPS front so the phone can use the camera for scanning (needs a secure origin).
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name _;
+    ssl_certificate /etc/nginx/certs/refurb.crt;
+    ssl_certificate_key /etc/nginx/certs/refurb.key;
+    client_max_body_size 200m;
+    location / {
+        proxy_pass http://api:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Started by OpenRC "local" service once the netbooted Alpine is up. Hands over to the agent.
+exec /usr/local/bin/refurb-agent >/dev/tty1 2>&1

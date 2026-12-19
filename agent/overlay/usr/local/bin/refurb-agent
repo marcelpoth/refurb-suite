@@ -1,0 +1,510 @@
+#!/usr/bin/env python3
+"""Refurb bench agent. Runs on the netbooted Alpine image.
+
+Modes (from the kernel command line, refurb_mode=...):
+  inventory   collect hardware data, upload, power off
+  burnin      inventory + stress test, upload, power off
+  functional  inventory + browser kiosk with the guided functional test
+  full        inventory + burn-in + functional
+  shell       inventory, then drop to a shell
+
+Only the standard library is used so the image stays small.
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+VERSION = "0.1.0"
+
+
+# ----------------------------------------------------------------------------- helpers
+def cmdline() -> dict:
+    out = {}
+    for tok in re.findall(r'(\S+?="[^"]*"|\S+)', open("/proc/cmdline").read()):
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            out[k] = v.strip('"')
+        else:
+            out[tok] = "1"
+    return out
+
+
+OPTS = cmdline()
+SERVER = OPTS.get("refurb_server", "http://192.168.1.10:8000").rstrip("/")
+MODE = OPTS.get("refurb_mode", "inventory")
+TOKEN = OPTS.get("refurb_token", "")
+BURNIN_MINUTES = int(OPTS.get("refurb_burnin_minutes", "30"))
+DISK_WRITE_TEST = OPTS.get("refurb_disk_write", "0") == "1"
+MAX_TEMP_C = int(OPTS.get("refurb_max_temp", "95"))
+
+
+def sh(cmd: str, timeout: int = 120) -> str:
+    try:
+        return subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout).stdout
+    except subprocess.TimeoutExpired:
+        return ""
+
+
+def read(path: str, default: str = "") -> str:
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def say(msg: str) -> None:
+    print(f"\033[1;32m[refurb]\033[0m {msg}", flush=True)
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def api(method: str, path: str, body=None, retries: int = 30):
+    data = json.dumps(body, default=str).encode() if body is not None else None
+    req = urllib.request.Request(SERVER + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json", "X-Agent-Token": TOKEN,
+                                          "User-Agent": f"refurb-agent/{VERSION}"})
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            say(f"API {method} {path} -> HTTP {e.code}: {e.read()[:200]!r}")
+            if 400 <= e.code < 500:
+                return None
+        except (urllib.error.URLError, OSError) as e:
+            say(f"API unreachable ({e}); retry {attempt + 1}/{retries}")
+        time.sleep(5)
+    return None
+
+
+def dmi(name: str) -> str:
+    v = read(f"/sys/class/dmi/id/{name}")
+    if not v:
+        v = sh(f"dmidecode -s {name.replace('_', '-')} 2>/dev/null").strip()
+    return v
+
+
+# ----------------------------------------------------------------------------- inventory
+def cpu_info() -> dict:
+    text = read("/proc/cpuinfo")
+    model = next((l.split(":", 1)[1].strip() for l in text.splitlines() if l.startswith("model name")), "")
+    cores = sh("nproc").strip()
+    return {"model": re.sub(r"\s+", " ", model).replace("(R)", "").replace("(TM)", "").strip(), "threads": cores}
+
+
+def win11_cpu_ok(model: str) -> bool | None:
+    """Rough Windows 11 CPU check: Intel 8th gen+, AMD Zen+ (2000 series) or newer. Treated as a hint."""
+    m = model.lower()
+    if "core ultra" in m or "core(tm) ultra" in m:
+        return True
+    im = re.search(r"i[3579]-(\d{4,5})", m)
+    if im:
+        num = im.group(1)
+        gen = int(num[:2]) if len(num) == 5 else int(num[0])
+        return gen >= 8
+    if "celeron" in m or "pentium" in m:
+        return None
+    am = re.search(r"ryzen\s*\d\s*(?:pro\s*)?(\d{4})", m)
+    if am:
+        return int(am.group(1)[0]) >= 2
+    if "xeon" in m or "atom" in m:
+        return None
+    return None
+
+
+def ram_modules() -> tuple[list[dict], int]:
+    mods = []
+    for block in sh("dmidecode -t 17").split("\n\n"):
+        if "Memory Device" not in block:
+            continue
+        f = dict(re.findall(r"^\s*([^:\n]+):\s*(.*)$", block, re.M))
+        size = f.get("Size", "")
+        if not size or "No Module" in size or size.startswith("0"):
+            continue
+        n, unit = size.split()[0], size.split()[1] if len(size.split()) > 1 else "MB"
+        mb = int(n) * (1024 if unit.upper().startswith("G") else 1)
+        mods.append({"kind": "ram", "vendor": f.get("Manufacturer", "").strip(), "model": f.get("Part Number", "").strip(),
+                     "serial": f.get("Serial Number", "").strip(), "size": mb, "slot": f.get("Locator", "").strip(),
+                     "attributes": {"type": f.get("Type", ""), "speed": f.get("Speed", ""), "form": f.get("Form Factor", "")}})
+    total_kb = int(re.search(r"MemTotal:\s+(\d+)", read("/proc/meminfo")).group(1))
+    total_mb = sum(m["size"] for m in mods) or round(total_kb / 1024 / 1024) * 1024
+    return mods, total_mb
+
+
+def smart(dev: str) -> dict:
+    try:
+        j = json.loads(sh(f"smartctl -j -a /dev/{dev}", timeout=60) or "{}")
+    except ValueError:
+        return {}
+    h = {}
+    if "smart_status" in j:
+        h["smart_passed"] = j["smart_status"].get("passed")
+    if "power_on_time" in j:
+        h["power_on_hours"] = j["power_on_time"].get("hours")
+    if "temperature" in j:
+        h["temp_c"] = j["temperature"].get("current")
+    nvme = j.get("nvme_smart_health_information_log")
+    if nvme:
+        h["percent_used"] = nvme.get("percentage_used")
+        h["media_errors"] = nvme.get("media_errors")
+        h["unsafe_shutdowns"] = nvme.get("unsafe_shutdowns")
+        h["data_written_tb"] = round(nvme.get("data_units_written", 0) * 512000 / 1e12, 2)
+    for attr in j.get("ata_smart_attributes", {}).get("table", []):
+        name, raw = attr.get("name", ""), attr.get("raw", {}).get("value", 0)
+        if attr["id"] == 5:
+            h["reallocated"] = raw
+        elif attr["id"] == 197:
+            h["pending"] = raw
+        elif attr["id"] == 198:
+            h["uncorrectable"] = raw
+        elif attr["id"] in (177, 231, 233) and "wear" in name.lower() or name.lower() in ("percent_lifetime_remain", "media_wearout_indicator"):
+            h["wear_remaining_pct"] = attr.get("value")
+    return h
+
+
+def disks() -> list[dict]:
+    out = []
+    try:
+        j = json.loads(sh("lsblk -J -b -d -o NAME,MODEL,SERIAL,SIZE,TRAN,TYPE,ROTA,VENDOR") or "{}")
+    except ValueError:
+        j = {}
+    for d in j.get("blockdevices", []):
+        if d.get("type") != "disk" or (d.get("tran") or "") == "usb" or d["name"].startswith(("loop", "zram", "ram")):
+            continue
+        if not d.get("size"):
+            continue
+        bus = d.get("tran") or ("nvme" if d["name"].startswith("nvme") else "")
+        kind = "NVMe SSD" if bus == "nvme" else ("HDD" if d.get("rota") else "SSD")
+        out.append({"kind": "disk", "vendor": (d.get("vendor") or "").strip() or None, "model": (d.get("model") or "").strip(),
+                    "serial": (d.get("serial") or "").strip(), "size": int(d["size"]), "slot": d["name"],
+                    "health": smart(d["name"]), "attributes": {"bus": bus, "type": kind}})
+    return out
+
+
+def battery() -> tuple[dict | None, dict | None]:
+    for p in sorted(glob.glob("/sys/class/power_supply/BAT*")):
+        def val(name):
+            v = read(f"{p}/{name}")
+            return int(v) if v.isdigit() else None
+        design = val("energy_full_design") or val("charge_full_design")
+        full = val("energy_full") or val("charge_full")
+        unit = "mWh" if val("energy_full_design") else "mAh"
+        health = round(100 * full / design) if design and full else None
+        info = {"design_capacity": design and design // 1000, "full_capacity": full and full // 1000, "health_percent": health,
+                "cycle_count": val("cycle_count"), "unit": unit}
+        comp = {"kind": "battery", "vendor": read(f"{p}/manufacturer"), "model": read(f"{p}/model_name"),
+                "serial": read(f"{p}/serial_number"), "size": design and design // 1000, "health": {"health_percent": health, "cycles": val("cycle_count")}}
+        return info, comp
+    return None, None
+
+
+def display() -> str | None:
+    for edid_path in glob.glob("/sys/class/drm/card*-eDP*/edid") + glob.glob("/sys/class/drm/card*-LVDS*/edid"):
+        try:
+            edid = open(edid_path, "rb").read()
+        except OSError:
+            continue
+        if len(edid) < 128:
+            continue
+        w_cm, h_cm = edid[0x15], edid[0x16]
+        diag_in = round(((w_cm ** 2 + h_cm ** 2) ** 0.5) / 2.54, 1) if w_cm and h_cm else None
+        modes = read(edid_path.replace("/edid", "/modes")).splitlines()
+        res = modes[0] if modes else ""
+        return " ".join(x for x in ([f'{diag_in}"' if diag_in else None, res]) if x) or None
+    return None
+
+
+def gpu() -> str | None:
+    lines = [l for l in sh("lspci").splitlines() if re.search(r"VGA|3D controller|Display controller", l)]
+    names = [re.sub(r"^\S+\s+[^:]+:\s*", "", l) for l in lines]
+    names = [re.sub(r"\s*\(rev .*\)$", "", n).replace("Corporation ", "") for n in names]
+    return " / ".join(names) or None
+
+
+def msdm_key() -> str | None:
+    try:
+        data = open("/sys/firmware/acpi/tables/MSDM", "rb").read()
+    except OSError:
+        return None
+    key = data[-29:].decode("ascii", "ignore")
+    return key if re.fullmatch(r"[A-Z0-9]{5}(-[A-Z0-9]{5}){4}", key) else None
+
+
+def secure_boot() -> bool | None:
+    files = glob.glob("/sys/firmware/efi/efivars/SecureBoot-*")
+    if not files:
+        return None
+    try:
+        return open(files[0], "rb").read()[4] == 1
+    except OSError:
+        return None
+
+
+def tpm2() -> bool | None:
+    if not os.path.isdir("/sys/class/tpm/tpm0"):
+        return False
+    major = read("/sys/class/tpm/tpm0/tpm_version_major")
+    if major:
+        return major == "2"
+    return "2.0" in read("/sys/class/tpm/tpm0/device/description")
+
+
+def nics() -> list[dict]:
+    out = []
+    for l in sh("lspci").splitlines():
+        if re.search(r"Ethernet controller|Network controller", l):
+            kind = "wlan" if "Network controller" in l else "nic"
+            out.append({"kind": kind, "model": re.sub(r"^\S+\s+[^:]+:\s*", "", l), "attributes": {}})
+    return out
+
+
+def wifi_scan() -> int | None:
+    for iface in glob.glob("/sys/class/net/*/wireless"):
+        name = iface.split("/")[4]
+        sh(f"ip link set {name} up")
+        out = sh(f"iw dev {name} scan 2>/dev/null | grep -c SSID", timeout=40).strip()
+        return int(out) if out.isdigit() else None
+    return None
+
+
+def collect_inventory() -> dict:
+    say("collecting hardware inventory...")
+    cpu = cpu_info()
+    mods, total_mb = ram_modules()
+    dsk = disks()
+    bat_info, bat_comp = battery()
+    manufacturer = dmi("sys_vendor")
+    product = dmi("product_name")
+    version = dmi("product_version")
+    family = dmi("product_family")
+    model = product
+    if manufacturer.lower().startswith("lenovo") and version and not version.lower().startswith(("lenovo", "thinkpad t", "none")):
+        model = version  # Lenovo keeps the marketing name in product_version, machine type in product_name
+    elif manufacturer.lower().startswith("lenovo") and version:
+        model = version
+    chassis_code = read("/sys/class/dmi/id/chassis_type")
+    chassis = {"3": "desktop", "4": "desktop", "6": "desktop", "7": "desktop", "8": "laptop", "9": "laptop", "10": "laptop",
+               "13": "all-in-one", "14": "laptop", "15": "mini", "16": "mini", "30": "tablet", "31": "laptop", "32": "laptop",
+               "35": "mini", "17": "server", "23": "server"}.get(chassis_code, None)
+    has_tpm = tpm2()
+    uefi = os.path.isdir("/sys/firmware/efi")
+    cpu_ok = win11_cpu_ok(cpu["model"])
+    win11 = None
+    if cpu_ok is not None and has_tpm is not None:
+        win11 = bool(cpu_ok and has_tpm and uefi and total_mb >= 4096 and any(d["size"] >= 64e9 for d in dsk))
+    components = dsk + mods + nics()
+    components.append({"kind": "cpu", "model": cpu["model"], "attributes": {"threads": cpu["threads"]}})
+    if bat_comp:
+        components.append(bat_comp)
+    webcam = bool(glob.glob("/dev/video*"))
+    bt = bool(glob.glob("/sys/class/bluetooth/hci*"))
+    report = {
+        "serial": dmi("product_serial"), "manufacturer": manufacturer, "model": model, "product_name": product, "chassis": chassis,
+        "cpu": cpu["model"], "ram_total_mb": total_mb, "gpu": gpu(), "screen": display(), "has_tpm2": has_tpm,
+        "secure_boot": secure_boot(), "win11_capable": win11, "oem_windows_key": msdm_key(), "battery": bat_info,
+        "components": components, "agent_version": VERSION,
+        "raw": {"msdm_checked": True, "uefi": uefi, "family": family, "bios": dmi("bios_version"), "bios_date": dmi("bios_date"),
+                "webcam": webcam, "bluetooth": bt, "wifi_networks_seen": wifi_scan(), "mac": read("/sys/class/net/eth0/address") or None,
+                "lshw": sh("lshw -json -quiet 2>/dev/null", timeout=120)[:200000]},
+    }
+    try:
+        report["raw"]["lshw"] = json.loads(report["raw"]["lshw"]) if report["raw"]["lshw"] else None
+    except ValueError:
+        report["raw"]["lshw"] = None
+    return report
+
+
+# ----------------------------------------------------------------------------- burn-in
+def max_temp() -> float | None:
+    temps = []
+    for p in glob.glob("/sys/class/thermal/thermal_zone*/temp") + glob.glob("/sys/class/hwmon/hwmon*/temp*_input"):
+        v = read(p)
+        if v.lstrip("-").isdigit():
+            temps.append(int(v) / 1000)
+    return max(temps) if temps else None
+
+
+def cpu_mhz() -> float | None:
+    vals = [float(m) for m in re.findall(r"cpu MHz\s*:\s*([\d.]+)", read("/proc/cpuinfo"))]
+    return round(sum(vals) / len(vals)) if vals else None
+
+
+def burnin(report: dict) -> dict:
+    minutes = BURNIN_MINUTES
+    say(f"burn-in for {minutes} min: stress-ng CPU + RAM (verified), SMART short tests, disk read test")
+    started = now()
+    results: dict = {"minutes": minutes, "samples": [], "disk": {}, "problems": []}
+    dsk = [d for d in report["components"] if d["kind"] == "disk"]
+
+    for d in dsk:
+        sh(f"smartctl -t short /dev/{d['slot']}", timeout=30)
+
+    mem_kb = int(re.search(r"MemAvailable:\s+(\d+)", read("/proc/meminfo")).group(1))
+    vm_bytes = int(mem_kb * 1024 * 0.6)
+    stress = subprocess.Popen(
+        ["stress-ng", "--cpu", "0", "--cpu-method", "all", "--vm", "2", "--vm-bytes", str(vm_bytes), "--vm-keep", "--verify",
+         "--timeout", f"{minutes}m", "--metrics-brief", "--log-file", "/tmp/stress.log"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # Disk read test runs alongside in the first part of the burn-in
+    fio_jobs = []
+    for d in dsk:
+        rw = "randrw" if DISK_WRITE_TEST else "randread"
+        fio_jobs.append((d, subprocess.Popen(
+            ["fio", "--name", d["slot"], "--filename", f"/dev/{d['slot']}", "--rw", rw, "--bs", "128k", "--direct", "1",
+             "--ioengine", "libaio", "--iodepth", "8", "--runtime", str(min(600, minutes * 30)), "--time_based", "--output-format=json",
+             "--output", f"/tmp/fio-{d['slot']}.json"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)))
+
+    peak = 0.0
+    t_end = time.time() + minutes * 60
+    while stress.poll() is None and time.time() < t_end + 60:
+        t = max_temp()
+        mhz = cpu_mhz()
+        if t is not None:
+            peak = max(peak, t)
+        results["samples"].append({"t": round(time.time() - (t_end - minutes * 60)), "temp_c": t, "mhz": mhz})
+        remaining = int(t_end - time.time())
+        say(f"  {remaining // 60:02d}:{remaining % 60:02d} left   temp {t} C (peak {peak})   {mhz} MHz")
+        time.sleep(15)
+    stress.wait(timeout=120)
+    for d, p in fio_jobs:
+        try:
+            p.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        try:
+            j = json.load(open(f"/tmp/fio-{d['slot']}.json"))
+            job = j["jobs"][0]
+            results["disk"][d["slot"]] = {"read_MBps": round(job["read"]["bw"] / 1024), "write_MBps": round(job["write"]["bw"] / 1024),
+                                          "errors": job.get("error", 0)}
+            if job.get("error"):
+                results["problems"].append(f"fio errors on {d['slot']}")
+        except (OSError, ValueError, KeyError):
+            results["disk"][d["slot"]] = {"error": "no fio output"}
+
+    stress_log = read("/tmp/stress.log")
+    results["stress_ng"] = stress_log[-3000:]
+    if re.search(r"fail|error|verification", stress_log, re.I) and not re.search(r"successful run", stress_log):
+        results["problems"].append("stress-ng reported failures")
+    mce = sh("dmesg | grep -iE 'machine check|mce:|hardware error|\\bMCE\\b'")
+    if mce.strip():
+        results["problems"].append("machine check errors in dmesg")
+        results["mce"] = mce[-2000:]
+    results["peak_temp_c"] = peak
+    if peak >= MAX_TEMP_C:
+        results["problems"].append(f"peak temperature {peak} C >= {MAX_TEMP_C} C (cooling?)")
+    mhz_vals = [s["mhz"] for s in results["samples"] if s["mhz"]]
+    if mhz_vals and len(mhz_vals) > 8:
+        early, late = max(mhz_vals[:4]), sum(mhz_vals[-4:]) / 4
+        results["throttle_pct"] = round(100 * (1 - late / early)) if early else None
+        if results["throttle_pct"] and results["throttle_pct"] > 45:
+            results["problems"].append(f"CPU throttled {results['throttle_pct']}% under load")
+
+    for d in dsk:
+        h = smart(d["slot"])
+        results["disk"].setdefault(d["slot"], {})["smart_after"] = h
+        if h.get("smart_passed") is False or h.get("reallocated") or h.get("pending") or h.get("media_errors"):
+            results["problems"].append(f"SMART problems on {d['slot']} ({d.get('model')})")
+
+    status = "fail" if results["problems"] else "pass"
+    summary = f"{minutes} min, peak {peak} C" + (", " + "; ".join(results["problems"]) if results["problems"] else ", no problems")
+    say(f"burn-in {status.upper()}: {summary}")
+    return {"serial": report["serial"], "kind": "burnin", "status": status, "started_at": started, "finished_at": now(),
+            "summary": summary, "results": results}
+
+
+# ----------------------------------------------------------------------------- functional (kiosk)
+def kiosk(report: dict, asset_tag: str) -> None:
+    say("installing browser for the functional test (cached on the server after first use)...")
+    pkgs = read("/etc/apk/world.kiosk").split()
+    subprocess.run(["apk", "add", "--no-progress", *pkgs], check=False)
+    subprocess.run(["rc-service", "seatd", "start"], check=False)
+    subprocess.run(["rc-service", "dbus", "start"], check=False)
+    os.environ.update({"XDG_RUNTIME_DIR": "/tmp/xdg", "WLR_RENDERER_ALLOW_SOFTWARE": "1", "XKB_DEFAULT_LAYOUT": OPTS.get("refurb_kbd", "se")})
+    os.makedirs("/tmp/xdg", mode=0o700, exist_ok=True)
+    url = f"{SERVER}/test/{asset_tag}"
+    origin = SERVER
+    since = api("GET", f"/api/devices/{asset_tag}") or {}
+    before = len([t for t in since.get("tests", []) if t["kind"] == "functional"])
+    say(f"opening {url}")
+    proc = subprocess.Popen(
+        ["cage", "-s", "--", "chromium", "--kiosk", "--no-sandbox", "--ozone-platform=wayland", "--no-first-run",
+         "--disable-infobars", "--autoplay-policy=no-user-gesture-required", "--use-fake-ui-for-media-stream",
+         f"--unsafely-treat-insecure-origin-as-secure={origin}", "--enable-features=WebUSB", url],
+        stdout=open("/tmp/kiosk.log", "w"), stderr=subprocess.STDOUT)
+    # Wait until a new functional result exists for this device, then shut down.
+    while proc.poll() is None:
+        time.sleep(10)
+        dev = api("GET", f"/api/devices/{asset_tag}", retries=1) or {}
+        n = len([t for t in dev.get("tests", []) if t["kind"] == "functional"])
+        if n > before:
+            say("functional result saved on server; powering off in 20 s (Ctrl+C on tty2 to stay)")
+            time.sleep(20)
+            proc.terminate()
+            break
+
+
+# ----------------------------------------------------------------------------- main
+def main() -> int:
+    say(f"agent {VERSION}  mode={MODE}  server={SERVER}")
+    say("waiting for network...")
+    for _ in range(60):
+        if api("GET", "/api/health", retries=1):
+            break
+        time.sleep(2)
+    else:
+        say("server not reachable; dropping to shell")
+        return 1
+
+    sh("sensors-detect --auto >/dev/null 2>&1; modprobe coretemp; modprobe k10temp", timeout=60)
+    report = collect_inventory()
+    say(f"{report['manufacturer']} {report['model']}  S/N {report['serial']}  {report['cpu']}  {report['ram_total_mb'] // 1024} GB  "
+        f"{len([c for c in report['components'] if c['kind'] == 'disk'])} disk(s)  battery {report['battery'] and report['battery'].get('health_percent')}%")
+    res = api("POST", "/api/ingest/inventory", report)
+    if not res:
+        say("inventory upload failed")
+        return 1
+    tag = res["asset_tag"]
+    say(f"inventory saved as {tag} ({'new device' if res['created'] else 'updated'}), status {res['status']}, suggested grade {res.get('grade_suggested')}")
+    json.dump(report, open("/tmp/inventory.json", "w"), indent=1, default=str)
+
+    if MODE in ("burnin", "full"):
+        r = burnin(report)
+        r["asset_tag"] = tag
+        api("POST", "/api/ingest/test", r)
+        if r["status"] == "fail" and MODE == "full":
+            say("burn-in failed; skipping functional test. Power off in 30 s.")
+            time.sleep(30)
+            return 0
+
+    if MODE in ("functional", "full"):
+        kiosk(report, tag)
+
+    if MODE == "shell":
+        say("shell mode: inventory uploaded, use tty1/tty2")
+        return 0
+
+    say("done, powering off")
+    time.sleep(3)
+    sh("poweroff")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

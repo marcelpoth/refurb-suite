@@ -1,0 +1,27 @@
+# Proxy-DHCP + TFTP for the bench network.
+# Only answers the PXE part of DHCP; your router keeps handing out addresses.
+# __SERVER_IP__ and __HTTP_PORT__ are replaced at container start from SERVER_IP / HTTP_PORT in .env.
+
+port=0                       # no DNS service
+log-dhcp
+dhcp-range=__SERVER_IP__,proxy
+
+# Tag clients that are already running iPXE (they send user-class "iPXE", option 175)
+dhcp-match=set:ipxe,175
+# Tag client architecture (option 93)
+dhcp-match=set:bios,option:client-arch,0
+dhcp-match=set:efi64,option:client-arch,7
+dhcp-match=set:efi64,option:client-arch,9
+
+# 1st stage: hand firmware PXE a matching iPXE binary over TFTP
+pxe-service=tag:!ipxe,tag:bios,x86PC,"Refurb netboot (BIOS)",undionly.kpxe
+pxe-service=tag:!ipxe,tag:efi64,x86-64_EFI,"Refurb netboot (UEFI)",snponly.efi
+
+# 2nd stage: iPXE fetches the menu over HTTP (fast, no TFTP for big files)
+pxe-service=tag:ipxe,tag:bios,x86PC,"Refurb menu",http://__SERVER_IP__:__HTTP_PORT__/boot.ipxe
+pxe-service=tag:ipxe,tag:efi64,x86-64_EFI,"Refurb menu",http://__SERVER_IP__:__HTTP_PORT__/boot.ipxe
+dhcp-boot=tag:ipxe,http://__SERVER_IP__:__HTTP_PORT__/boot.ipxe
+
+enable-tftp
+tftp-root=/srv/tftp
+tftp-no-blocksize

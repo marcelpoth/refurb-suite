@@ -1,0 +1,2 @@
+http://__SERVER_IP__:__HTTP_PORT__/alpine-mirror/v__ALPINE_VERSION__/main
+http://__SERVER_IP__:__HTTP_PORT__/alpine-mirror/v__ALPINE_VERSION__/community

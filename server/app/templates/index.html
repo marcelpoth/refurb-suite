@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Devices{% endblock %}
+{% block content %}
+<form class="filters" method="get" action="/">
+  <input type="search" name="q" value="{{ q }}" placeholder="Tag, serial, model, CPU, lot…" autofocus>
+  <select name="status" onchange="this.form.submit()">
+    <option value="">All statuses</option>
+    {% for s in STATUSES %}<option value="{{ s }}" {% if s == status %}selected{% endif %}>{{ s.replace('_',' ') }} ({{ counts.get(s, 0) }})</option>{% endfor %}
+  </select>
+  {% if lots %}<select name="lot" onchange="this.form.submit()">
+    <option value="">All lots</option>
+    {% for l in lots %}<option value="{{ l }}" {% if l == lot %}selected{% endif %}>{{ l }}</option>{% endfor %}
+  </select>{% endif %}
+  <button>Search</button>
+</form>
+<div class="chips">
+  {% for s in STATUSES %}<a class="chip s-{{ s }} {% if s == status %}active{% endif %}" href="/?status={{ s }}">{{ s.replace('_',' ') }} <b>{{ counts.get(s, 0) }}</b></a>{% endfor %}
+  {% if unmatched %}<a class="chip warn" href="/wipes">unmatched wipes <b>{{ unmatched }}</b></a>{% endif %}
+</div>
+<ul class="cards">
+{% for d in devices %}
+  <li><a href="/devices/{{ d.asset_tag }}">
+    <div class="row1"><span class="tag">{{ d.asset_tag }}</span><span class="status s-{{ d.status }}">{{ d.status.replace('_',' ') }}</span>{% if d.grade or d.grade_suggested %}<span class="grade">{{ d.grade or d.grade_suggested ~ '?' }}</span>{% endif %}</div>
+    <div class="row2">{{ d.title }}</div>
+    <div class="row3">{{ d.cpu or '' }}{% if d.ram_total_mb %} · {{ d.ram_total_mb // 1024 }} GB{% endif %}{% if d.storage_summary %} · {{ d.storage_summary }}{% endif %}{% if d.battery_health %} · bat {{ d.battery_health }}%{% endif %}</div>
+  </a></li>
+{% else %}
+  <li class="empty">No devices yet. <a href="/devices/new">Book in the first one</a> or boot a machine with the Inventory entry.</li>
+{% endfor %}
+</ul>
+{% endblock %}

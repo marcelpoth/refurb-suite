@@ -1,0 +1,111 @@
+# Refurb Suite for TrueNAS SCALE 25.x "custom app" (Apps > Discover > Custom App > Install via YAML).
+#
+# Differences from docker-compose.yml:
+#   - no image builds (TrueNAS custom apps cannot build): stock python/nginx/alpine images with the code mounted
+#   - no Samba / FTP containers: TrueNAS already runs SMB (and FTP) natively, use a share named "deploy"
+#   - HTTP on 8088 / HTTPS on 8443 by default because the TrueNAS web UI owns 80/443
+#   - the dnsmasq proxy-DHCP service is optional: with netboot.xyz already on the box, chain from its menu instead
+#
+# Do not paste this file as-is: render it first so every ${VAR} and ./path becomes a literal value,
+#   python3 netboot/scripts/render-compose.py > refurb-truenas.yml
+# then paste refurb-truenas.yml into the TrueNAS UI. See docs/truenas.md.
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: refurb
+      POSTGRES_USER: refurb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-refurb}
+    volumes:
+      - ./data/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U refurb"]
+      interval: 5s
+      retries: 10
+
+  api:
+    image: python:3.12-slim
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /srv
+    # Dependencies are installed once into ./data/pydeps and reused on every restart.
+    command: >
+      sh -c "([ -f /deps/.ok ] || (pip install -q --disable-pip-version-check --target /deps -r /srv/requirements.txt && touch /deps/.ok)) &&
+             PYTHONPATH=/deps exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"
+    environment:
+      REFURB_DATABASE_URL: postgresql+psycopg://refurb:${POSTGRES_PASSWORD:-refurb}@db:5432/refurb
+      REFURB_DATA_DIR: /data
+      REFURB_COMPANY_NAME: ${COMPANY_NAME:-Yardlo AB}
+      REFURB_SUPPORT_URL: ${SUPPORT_URL:-https://yardlo.se}
+      REFURB_BASE_URL: ${BASE_URL:-http://${SERVER_IP:-192.168.1.10}:8000}
+      REFURB_ASSET_PREFIX: ${ASSET_PREFIX:-YL}
+      REFURB_AGENT_TOKEN: ${AGENT_TOKEN:-}
+      REFURB_MEDUSA_URL: ${MEDUSA_URL:-}
+      REFURB_MEDUSA_API_KEY: ${MEDUSA_API_KEY:-}
+      REFURB_MEDUSA_SALES_CHANNEL_ID: ${MEDUSA_SALES_CHANNEL_ID:-}
+      REFURB_WINDOWS_LOCALE: ${WINDOWS_LOCALE:-sv-SE}
+      REFURB_WINDOWS_TIMEZONE: ${WINDOWS_TIMEZONE:-W. Europe Standard Time}
+    volumes:
+      - ./server:/srv:ro
+      - ./data:/data
+      - ./data/pydeps:/deps
+    ports:
+      - "8000:8000"
+
+  # Runs once at start: renders the iPXE menu with your IP/port and creates the self-signed certificate.
+  init:
+    image: alpine:3.21
+    restart: "no"
+    environment:
+      SERVER_IP: ${SERVER_IP:-192.168.1.10}
+      HTTP_PORT: ${HTTP_PORT:-8088}
+      ALPINE_VERSION: ${ALPINE_VERSION:-3.21}
+    volumes:
+      - ./netboot/http:/srv/http:ro
+      - ./data/generated:/srv/generated
+      - ./netboot/nginx/certs:/certs
+    command: >
+      sh -c "sed -e \"s/__SERVER_IP__/$$SERVER_IP/g\" -e \"s/__ALPINE_VERSION__/$$ALPINE_VERSION/g\" -e \"s/__HTTP_PORT__/$$HTTP_PORT/g\" /srv/http/boot.ipxe.template > /srv/generated/boot.ipxe &&
+             ([ -s /certs/refurb.crt ] || (apk add --no-cache openssl >/dev/null &&
+              openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout /certs/refurb.key -out /certs/refurb.crt -subj /CN=refurb -addext subjectAltName=IP:$$SERVER_IP,DNS:refurb,DNS:truenas >/dev/null 2>&1)) &&
+             echo init done"
+
+  http:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      api:
+        condition: service_started
+    volumes:
+      - ./netboot/nginx/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./netboot/http:/srv/http:ro
+      - ./data/generated:/srv/generated:ro
+      - ./netboot/nginx/certs:/etc/nginx/certs:ro
+      - ./data/apkcache:/var/cache/nginx/alpine
+    ports:
+      - "${HTTP_PORT:-8088}:80"
+      - "${HTTPS_PORT:-8443}:443"
+
+  # --- pxe begin  (only when PXE_MODE=dnsmasq; conflicts with the netboot.xyz app on TFTP port 69)
+  pxe:
+    image: alpine:3.21
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    environment:
+      SERVER_IP: ${SERVER_IP:-192.168.1.10}
+      HTTP_PORT: ${HTTP_PORT:-8088}
+    volumes:
+      - ./netboot/dnsmasq:/etc/dnsmasq.d:ro
+      - ./netboot/http/ipxe:/srv/tftp:ro
+    command: >
+      sh -c "apk add --no-cache dnsmasq >/dev/null &&
+             sed -e \"s/__SERVER_IP__/$$SERVER_IP/g\" -e \"s/__HTTP_PORT__/$$HTTP_PORT/g\" /etc/dnsmasq.d/dnsmasq.conf.template > /tmp/dnsmasq.conf &&
+             exec dnsmasq --keep-in-foreground --log-facility=- --conf-file=/tmp/dnsmasq.conf"
+  # --- pxe end

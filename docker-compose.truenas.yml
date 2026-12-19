@@ -56,7 +56,8 @@ services:
     ports:
       - "8000:8000"
 
-  # Runs once at start: renders the iPXE menu with your IP/port and creates the self-signed certificate.
+  # Runs once at start: renders the iPXE menu with your IP/port, creates the self-signed certificate and makes the
+  # boot files world-readable (TrueNAS dataset presets often leave them readable by the apps group only, which gives nginx 403).
   init:
     image: alpine:3.21
     restart: "no"
@@ -65,13 +66,14 @@ services:
       HTTP_PORT: ${HTTP_PORT:-8088}
       ALPINE_VERSION: ${ALPINE_VERSION:-3.21}
     volumes:
-      - ./netboot/http:/srv/http:ro
+      - ./netboot/http:/srv/http
       - ./data/generated:/srv/generated
       - ./netboot/nginx/certs:/certs
     command: >
       sh -c "sed -e \"s/__SERVER_IP__/$$SERVER_IP/g\" -e \"s/__ALPINE_VERSION__/$$ALPINE_VERSION/g\" -e \"s/__HTTP_PORT__/$$HTTP_PORT/g\" /srv/http/boot.ipxe.template > /srv/generated/boot.ipxe &&
              ([ -s /certs/refurb.crt ] || (apk add --no-cache openssl >/dev/null &&
               openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -keyout /certs/refurb.key -out /certs/refurb.crt -subj /CN=refurb -addext subjectAltName=IP:$$SERVER_IP,DNS:refurb,DNS:truenas >/dev/null 2>&1)) &&
+             chmod -R a+rX /srv/http /srv/generated /certs &&
              echo init done"
 
   http:

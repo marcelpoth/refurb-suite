@@ -49,7 +49,9 @@ In the UI: **Apps → Discover Apps → ⋮ (top right) → Install via YAML**. 
 After a minute **Apps → refurb** shows four containers running (db, api, init exited 0, http).
 The first start of `api` installs its Python packages into `data/pydeps` (30–60 s); later starts are instant.
 
-Open `http://<TrueNAS IP>:8000`. Phone: `https://<TrueNAS IP>:8443`.
+Open `http://<TrueNAS IP>:8000`. Phone: `https://<TrueNAS IP>:8443`. `http://<TrueNAS IP>:8088/` must show a file listing;
+a **403** there means the boot files are not world-readable (dataset preset): run
+`sudo chmod -R a+rX /mnt/storage/appdata/refurb/netboot /mnt/storage/appdata/refurb/data` once, the init container keeps it that way afterwards.
 
 Set `BASE_URL=https://<TrueNAS IP>:8443` in `.env` and re-render + re-install the app if you want QR labels to open over HTTPS.
 

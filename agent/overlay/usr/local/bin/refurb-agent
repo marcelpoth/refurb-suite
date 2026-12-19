@@ -490,7 +490,7 @@ def main() -> int:
     sh("sensors-detect --auto >/dev/null 2>&1", timeout=60)
     hw_flags = prepare_hardware()
     report = collect_inventory()
-    report["hardware"].update(hw_flags)
+    report["raw"].update(hw_flags)
     say(f"{report['manufacturer']} {report['model']}  S/N {report['serial']}  {report['cpu']}  {report['ram_total_mb'] // 1024} GB  "
         f"{len([c for c in report['components'] if c['kind'] == 'disk'])} disk(s)  battery {report['battery'] and report['battery'].get('health_percent')}%")
     res = api("POST", "/api/ingest/inventory", report)

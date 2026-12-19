@@ -62,8 +62,13 @@ def main() -> int:
                 continue
             add_bytes(tar, rel, path.read_bytes(), 0o755 if rel in executables else 0o644)
         # OpenRC services to start at boot
-        for level, svc in (("sysinit", "udev"), ("sysinit", "udev-trigger"), ("sysinit", "udev-settle"),
-                           ("boot", "hostname"), ("boot", "networking"), ("default", "local")):
+        # With an apkovl present, Alpine's init does NOT add its default boot services (devfs, modloop, modules,
+        # sysctl, bootmisc, syslog ...) unless told to, so list them here. modloop mounts the kernel modules: without
+        # it nvme/vmd/tpm/i915 cannot load and the inventory sees neither disks nor TPM.
+        for level, svc in (("sysinit", "devfs"), ("sysinit", "dmesg"), ("sysinit", "modloop"),
+                           ("sysinit", "udev"), ("sysinit", "udev-trigger"), ("sysinit", "udev-settle"),
+                           ("boot", "modules"), ("boot", "sysctl"), ("boot", "hostname"), ("boot", "bootmisc"),
+                           ("boot", "syslog"), ("boot", "networking"), ("default", "local")):
             add_symlink(tar, f"etc/runlevels/{level}/{svc}", f"/etc/init.d/{svc}")
         add_bytes(tar, "etc/network/interfaces", b"auto lo\niface lo inet loopback\nauto eth0\niface eth0 inet dhcp\n")
         add_bytes(tar, "etc/hostname", b"refurb\n")

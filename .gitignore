@@ -20,3 +20,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 agent/build/
+windows/winpe/out/boot.wim
+windows/winpe/out/BCD
+windows/winpe/out/boot.sdi

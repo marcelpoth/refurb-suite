@@ -56,7 +56,8 @@ th { color: var(--muted); font-weight:600; font-size: 12px; text-transform: uppe
 ul.plain { list-style:none; padding:0; margin:0; display:grid; gap:4px; }
 pre { background:#f0f2f1; padding:8px; border-radius:6px; overflow:auto; font-size:12px; max-height: 300px; }
 .dev-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
-.dev-head .qr svg { width:84px; height:84px; }
+.dev-head .qr img { width:104px; height:104px; display:block; border-radius:8px; background:#fff; }
+.dev-head .qr { flex: none; }
 .photos { display:flex; gap:6px; flex-wrap:wrap; }
 .photos img { height: 90px; border-radius:6px; border:1px solid var(--line); }
 .viewfinder { width:100%; max-width:480px; border-radius:10px; background:#000; }

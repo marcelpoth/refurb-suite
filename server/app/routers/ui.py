@@ -37,8 +37,11 @@ def _dev_or_404(db: Session, tag: str) -> Device:
     return dev
 
 
-def qr_svg(data: str, scale: int = 5) -> str:
-    return segno.make(data, error="m").svg_inline(scale=scale, border=1, dark="#000")
+def qr_svg(data: str, scale: int = 5, border: int = 3) -> str:
+    """An <img> with the QR as a data URI: white quiet zone baked in (scannable on any background, also in a phone
+    browser's forced dark mode, which leaves images alone but would invert an inline SVG)."""
+    uri = segno.make(data, error="m").svg_data_uri(scale=scale, border=border, dark="#000", light="#fff")
+    return f'<img class="qr-img" src="{uri}" alt="QR code">'
 
 
 @router.get("/", response_class=HTMLResponse)

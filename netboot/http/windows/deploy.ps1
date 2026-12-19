@@ -13,6 +13,19 @@ $health = $null
 do { try { $health = Invoke-RestMethod "$($cfg.api)/api/health" -TimeoutSec 5 } catch { Start-Sleep 3 } } while (-not $health -and (Get-Date) -lt $deadline)
 if (-not $health) { Say "Server $($cfg.api) not reachable. Check cable/DHCP. Dropping to a prompt." Red; cmd /k; exit }
 
+# Use the newest deploy script and unattend template from the server, so boot.wim never needs a rebuild for them.
+if (-not $env:REFURB_LIVE) {
+  $base = "http://$($cfg.server_ip):$($cfg.http_port)/windows"
+  try {
+    Invoke-WebRequest "$base/deploy.ps1" -OutFile X:\Deploy\deploy.live.ps1 -UseBasicParsing -TimeoutSec 15
+    Invoke-WebRequest "$base/autounattend.template.xml" -OutFile X:\Deploy\autounattend.template.xml -UseBasicParsing -TimeoutSec 15
+    Say "Running the deploy script served by $base"
+    $env:REFURB_LIVE = '1'
+    powershell -NoProfile -ExecutionPolicy Bypass -File X:\Deploy\deploy.live.ps1
+    exit
+  } catch { Say "Could not fetch $base/deploy.ps1 ($_); using the copy built into WinPE." Yellow }
+}
+
 Say "Asking for deployment plan for serial $serial"
 $plan = $null
 try { $plan = Invoke-RestMethod "$($cfg.api)/api/deploy/plan?serial=$([uri]::EscapeDataString($serial))" } catch {
@@ -34,6 +47,23 @@ Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'winpe_start'
 Say "Mapping $($cfg.share)"
 cmd /c "net use W: $($cfg.share) /user:$($cfg.smb_user) $($cfg.smb_password) /persistent:no" | Out-Null
 if (-not (Test-Path 'W:\win11\setup.exe')) { Say "W:\win11\setup.exe missing: put the extracted Windows 11 ISO in netboot/smb/win11 on the server." Red; cmd /k; exit }
+
+# Setup language: must be one the media actually contains (a Swedish-only ISO has no en-US; asking for it makes
+# Setup stop at the language page). Prefer the configured locale, else the media's first language.
+$uiLang = 'en-US'
+$available = @()
+if (Test-Path 'W:\win11\sources\lang.ini') {
+  $section = ''
+  foreach ($line in Get-Content 'W:\win11\sources\lang.ini') {
+    if ($line -match '^\[(.+)\]') { $section = $Matches[1]; continue }
+    if ($section -eq 'Available UI Languages' -and $line -match '^\s*([a-z]{2,3}-[a-z]{2,4})\s*=') { $available += $Matches[1] }
+  }
+}
+if ($available.Count -gt 0) {
+  $match = $available | Where-Object { $_ -ieq $plan.locale } | Select-Object -First 1
+  $uiLang = if ($match) { $plan.locale } else { $available[0] }
+}
+Say ("Media languages: {0}; Setup UI language {1}, locale {2}" -f (($available -join ', '), 'none listed')[$available.Count -eq 0], $uiLang, $plan.locale)
 
 # Pick the target disk: largest fixed, non-USB disk
 $disk = Get-Disk | Where-Object { $_.BusType -ne 'USB' -and $_.Size -gt 60GB } | Sort-Object Size -Descending | Select-Object -First 1
@@ -102,7 +132,7 @@ if ($driverPath) {
 $auditCmd = "powershell -NoProfile -ExecutionPolicy Bypass -Command `"New-Item -ItemType Directory C:\Refurb -Force | Out-Null; `$u='http://$($cfg.server_ip):$($cfg.http_port)/windows/audit.ps1'; for(`$i=0;`$i -lt 90;`$i++){try{Invoke-WebRequest `$u -OutFile C:\Refurb\audit.ps1 -UseBasicParsing; break}catch{Start-Sleep 5}}; &amp; C:\Refurb\audit.ps1 -Server '$($cfg.api)' -AssetTag '$($plan.asset_tag)' -Company '$($plan.company_name)' -SupportUrl '$($plan.support_url)' -Model '$($plan.manufacturer) $($plan.product_name)'`""
 $xml = $xml.Replace('__DISK_CONFIGURATION__', $diskConfig).Replace('__INSTALL_TO__', $installTo).Replace('__IMAGE_SELECT__', $imageSelect)
 $xml = $xml.Replace('__PRODUCT_KEY__', $keyXml).Replace('__DRIVER_PATHS__', $driverXml).Replace('__HOSTNAME__', $plan.hostname)
-$xml = $xml.Replace('__LOCALE__', $plan.locale).Replace('__TIMEZONE__', $plan.timezone).Replace('__COMPANY__', [System.Security.SecurityElement]::Escape($plan.company_name))
+$xml = $xml.Replace('__LOCALE__', $plan.locale).Replace('__UI_LANGUAGE__', $uiLang).Replace('__TIMEZONE__', $plan.timezone).Replace('__COMPANY__', [System.Security.SecurityElement]::Escape($plan.company_name))
 $xml = $xml.Replace('__AUDIT_COMMAND__', $auditCmd)
 Set-Content X:\unattend.xml $xml -Encoding UTF8
 Post "/api/ingest/windows" @{ asset_tag = $plan.asset_tag; stage = 'setup_started'; edition = $plan.edition; details = @{ disk = $disk.FriendlyName; uefi = $uefi; drivers = $driverPath } }

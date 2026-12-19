@@ -22,7 +22,7 @@ product in the Medusa webshop.
 | `update.sh` | Pull + rebuild overlay + fix file permissions on the server (see docs/truenas.md, Updating) |
 | `netboot/`  | Proxy-DHCP/TFTP (dnsmasq), iPXE menu, nginx file server with Alpine package cache and HTTPS front, SMB share for Windows Setup, ShredOS post-wipe hook, download scripts. |
 | `agent/`    | The Alpine Linux bench agent: inventory collection, burn-in, browser kiosk for the functional test. Packaged as an Alpine overlay, no custom ISO. |
-| `windows/`  | WinPE build script, WinPE deploy script, unattend template, audit-mode script, driver pack downloaders. |
+| `windows/`  | WinPE build script, driver pack downloaders. The WinPE deploy script, unattend template and audit script are served from `netboot/http/windows/`. |
 | `docs/`     | Setup guide, bench workflow, Windows deployment details, and the list of things only you can do. |
 
 ## Quick start

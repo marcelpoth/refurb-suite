@@ -8,6 +8,11 @@
    The API refuses when the device is untested, failed a test, or is not Windows 11 capable. The operator can type `FORCE`.
 3. It maps `\\SERVER_IP\deploy`, picks the largest internal disk, chooses a UEFI (GPT) or BIOS (MBR) layout, fills in
    `autounattend.template.xml` and runs `W:\win11\setup.exe /unattend:…` from the share.
+   Both `deploy.ps1` and the template live in `netboot/http/windows/` and WinPE downloads the current copies from the
+   server at every boot, so changing them never needs a WinPE rebuild. Rebuild `boot.wim` only when `Build-WinPE.ps1`
+   itself, the server IP or the SMB password changes. The Setup UI language is taken from the media's `sources\lang.ini`
+   (your locale if the media has it, else the media's first language): a Swedish-only ISO installs in Swedish without
+   stopping at the language page.
 4. Setup installs, injects the model's driver pack, names the PC after the asset tag, and reboots into **audit mode**.
 5. In audit mode the unattend runs one command: download `http://SERVER_IP:HTTP_PORT/windows/audit.ps1` and run it. The script
    installs every Windows Update (software and drivers, rebooting via RunOnce as needed), sets your company as OEM in

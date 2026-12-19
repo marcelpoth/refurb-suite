@@ -41,8 +41,8 @@ if (Test-Path $Drivers) {
 }
 Write-Host "Copying deploy scripts"
 New-Item -ItemType Directory "$mount\Deploy" -Force | Out-Null
-Copy-Item "$PSScriptRoot\deploy.ps1" "$mount\Deploy\deploy.ps1"
-Copy-Item "$PSScriptRoot\..\unattend\autounattend.template.xml" "$mount\Deploy\autounattend.template.xml"
+Copy-Item "$PSScriptRoot\..\..\netboot\http\windows\deploy.ps1" "$mount\Deploy\deploy.ps1"
+Copy-Item "$PSScriptRoot\..\..\netboot\http\windows\autounattend.template.xml" "$mount\Deploy\autounattend.template.xml"
 @{ server_ip = $ServerIp; http_port = $HttpPort; api = "http://$ServerIp`:8000"; share = "\\$ServerIp\deploy"; smb_user = $SmbUser; smb_password = $SmbPassword } |
   ConvertTo-Json | Set-Content "$mount\Deploy\config.json" -Encoding ASCII
 @"

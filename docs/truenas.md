@@ -75,6 +75,16 @@ default, or make `refurb` the default item with `choose --default refurb --timeo
 Why the ShredOS entry inside netboot.xyz did not work for you: it downloads the ~100 MB kernel from GitHub on every boot
 and has had BIOS-mode trouble. The Refurb menu serves it from the TrueNAS disk over the LAN.
 
+**Keyboard dead in the netboot.xyz / Refurb menu (seen on an OptiPlex 7060)**: the default boot file
+`netboot.xyz.efi` is the full iPXE build with its own USB host-controller drivers. On some firmware it takes the xHCI
+controller away from the UEFI keyboard driver, and iPXE's tiny built-in keyboard driver does not cope with hubs or
+wireless receivers. Point DHCP option 67 for UEFI clients at **`netboot.xyz-snp.efi`** instead (or
+`netboot.xyz-snponly.efi`). Those builds carry no native drivers at all; they use the firmware's network stack and never
+touch USB. Everything after that (Refurb menu, Alpine, ShredOS, WinPE) is chained over HTTP and does not care which
+iPXE binary started it. Both files are served from the same netboot.xyz TFTP root as `netboot.xyz.efi`. Fallback if a
+NIC then downloads very slowly or gets no address: that firmware's SNP driver is poor; go back to `netboot.xyz.efi`
+for that model and use the portal's pipeline (queued stages need no keypress).
+
 **Alternative without netboot.xyz**: stop the netboot.xyz app, set `PXE_MODE=dnsmasq` in `.env`, re-render, and
 remove the PXE options (66/67) from your router. The proxy-DHCP service then answers on its own.
 

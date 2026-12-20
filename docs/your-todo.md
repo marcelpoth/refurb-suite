@@ -65,6 +65,7 @@ local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the cloc
 | iPXE loads, then "Could not boot: connection timed out" on a URL | nginx not reachable on port 80 | `docker compose ps`; firewall on the server host |
 | ShredOS kernel loads for minutes | Still fetched over TFTP | Check the menu goes through `http://…`, not tftp |
 | UEFI machine ignores network entry | Secure Boot on | Turn it off |
+| Menu shows but keyboard does nothing (mouse never works in iPXE) | Full iPXE build grabbed the USB controller | DHCP option 67 → `netboot.xyz-snp.efi`; or queue a pipeline in the portal, which skips the menu |
 | Alpine: "no apkovl" or packages fail | Overlay not built / `SERVER_IP` changed | `python3 agent/build-overlay.py`, check `netboot/http/alpine/` |
 | Windows Setup: "no drives" | VMD/RAID mode or missing WinPE storage driver | AHCI in firmware; add vendor WinPE pack and rebuild |
 | UEFI: kernel and initrd load, then black screen or "VFS: Unable to mount root fs" | iPXE on UEFI hands *every* image in memory (chained scripts included) to Linux as initrd | Every menu entry runs `imgfree` first (fixed 2026-12-19); keep that if you write your own entries |

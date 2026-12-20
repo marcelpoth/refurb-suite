@@ -2,7 +2,7 @@
   Runs in Windows audit mode after Setup (downloaded by the unattend RunSynchronous command).
   1. Windows Update until nothing is left (drivers included), surviving reboots via RunOnce
   2. Battery report, activation status (no branding: Windows stays vanilla)
-  3. Report to the inventory server
+  3. Report to the inventory server, blank product key / share credentials in Setup's cached answer files
   4. sysprep /oobe /shutdown so the customer gets a fresh out-of-box experience
   Served from netboot/http/windows/audit.ps1 (copy there from windows/audit/ after editing).
 #>
@@ -118,7 +118,25 @@ $locale = (Get-WinSystemLocale).Name
 
 Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'RefurbAudit' -ErrorAction SilentlyContinue
 
-Post 'sealed' @{ updates_installed = $installed; rounds = $Round; battery = $battery; problem_devices = $drivers; edition = (Get-CimInstance Win32_OperatingSystem).Caption; build = (Get-CimInstance Win32_OperatingSystem).BuildNumber } $activation
+# Windows Setup keeps copies of the install answer file under C:\Windows\Panther. Ours carried the product key and,
+# when a driver folder was used, the deploy share's user name and password. Setup is documented to blank most of
+# that itself, but this machine leaves the building, so blank every secret-bearing element in every cached copy.
+$scrubbed = @()
+$candidates = @("$env:SystemRoot\Panther\unattend.xml", "$env:SystemRoot\Panther\Unattend\unattend.xml", "$env:SystemRoot\System32\Sysprep\unattend.xml") +
+  @(Get-ChildItem "$env:SystemRoot\Panther" -Recurse -Include '*unattend*.xml' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+foreach ($f in ($candidates | Sort-Object -Unique)) {
+  if (-not (Test-Path $f)) { continue }
+  try {
+    $x = Get-Content $f -Raw
+    $y = $x -replace '<Password>[^<]*</Password>', '<Password>*</Password>' -replace '<Username>[^<]*</Username>', '<Username>*</Username>' `
+            -replace '<Domain>[^<]*</Domain>', '<Domain>*</Domain>' -replace '<Key>[^<]*</Key>', '<Key>*</Key>' `
+            -replace '<Path>\\\\[^<]*</Path>', '<Path>*</Path>'
+    if ($y -ne $x) { Set-Content $f $y -Encoding UTF8; $scrubbed += $f }
+  } catch { Say "could not scrub $f : $_" }
+}
+Say "scrubbed cached answer files: $($scrubbed -join ', ')"
+
+Post 'sealed' @{ updates_installed = $installed; rounds = $Round; battery = $battery; problem_devices = $drivers; scrubbed = $scrubbed; edition = (Get-CimInstance Win32_OperatingSystem).Caption; build = (Get-CimInstance Win32_OperatingSystem).BuildNumber } $activation
 Say "sealing with sysprep /oobe /shutdown"
 Start-Sleep 5
 & "$env:SystemRoot\System32\Sysprep\sysprep.exe" /oobe /shutdown /quiet /unattend:C:\Refurb\oobe.xml

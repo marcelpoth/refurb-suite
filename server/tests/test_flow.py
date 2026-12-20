@@ -56,7 +56,7 @@ def test_inventory_creates_device_and_wipe_matches(client):
     assert plan["proceed"] is True
     assert plan["plan"] == "oem"
     assert plan["product_key"] is None  # OEM machines activate from firmware
-    assert plan["hostname"] == tag.replace("-", "")
+    assert plan["hostname"] == "*"  # vanilla: Windows picks its own name
     assert plan["driver_folder"] == "HP/HP_EliteBook_840_G6"
 
     # 5. audit script reports sealed

@@ -5,6 +5,10 @@ boot of that machine with "boot from local disk" (no menu, no 20 s wait) until t
 sealed or Setup reports a failure, or six hours have passed. The pipeline's Windows stage is marked done at that same
 moment, so Setup's reboots can never land in WinPE again.
 
+Before sealing, the audit script blanks the product key, share user name, password and UNC driver paths in every
+answer file Windows Setup cached under `C:\Windows\Panther`, and C:\Refurb is removed at the customer's first logon,
+so nothing from the bench network stays on a delivered machine.
+
 ## How it works
 
 1. iPXE loads WinPE over HTTP with wimboot (`boot.wim`, `BCD`, `boot.sdi` from the share's `winpe/` folder, wimboot from `netboot/http/winpe`).
@@ -63,7 +67,7 @@ Not legal advice: check the current Microsoft refurbisher terms for Sweden befor
   the last step before boxing. TPM and CPU requirements are not bypassed.
 * Intel VMD / RAID mode hides NVMe drives from WinPE and from ShredOS alike. Set SATA operation to AHCI in firmware.
 * A machine that was never booted with the Inventory entry gets a prompt for its asset tag in WinPE.
-* Hostname = asset tag without the dash (`YL00042`), so you can tell machines apart on the network while updates run.
+* Hostname: `*`, so Windows generates its usual `DESKTOP-XXXXXXX`. The asset tag is not written anywhere on the machine; the audit script finds the record by BIOS serial.
 * The whole install incl. updates takes 25–60 minutes depending on disk and internet; nothing needs attention after pressing the menu entry.
 * Machines that fail Windows 11 requirements show *not capable* on the device page. Set their plan to `linux` and
   use the Alpine shell entry or a Linux Mint ISO via Ventoy for now; a Linux install menu entry is the natural next addition.

@@ -51,3 +51,9 @@ total priced. Good enough to see which sources pay off.
 
 **Wipes** lists every certificate; those without a device have a Link box. This happens when a drive's serial as printed by
 nwipe differs from what lsblk reports (some USB-SATA bridges, some old SSDs). Link once; the status recomputes.
+
+When the inventory has a disk **without** a serial (Dell "RAID on" SATA mode and some controllers hide it from lsblk,
+leaving a 16-character model like `SAMSUNG SSD PM87`), a certificate for the machine is matched by model prefix, or to
+the only disk in the machine, and the serial and full model name from the certificate are written onto that disk. This
+also happens when the device page is opened, so an older mismatch heals itself. The agent now asks smartctl for the
+drive's own serial and model, so new inventories carry them from the start.

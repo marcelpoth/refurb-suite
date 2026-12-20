@@ -89,6 +89,62 @@ def find_component_by_serial(db: Session, serial: str) -> Component | None:
     return db.scalar(select(Component).where(func.lower(Component.serial) == serial.lower()).order_by(Component.id.desc()))
 
 
+def _norm_model(s: str | None) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def match_disk(dev: Device, serial: str | None, model: str | None = None) -> Component | None:
+    """Find the disk of *dev* a wipe certificate belongs to.
+
+    Exact serial first. Behind some SATA controllers (Dell "RAID on" mode, a few USB bridges) lsblk reports no serial
+    and a 16-character model, while nwipe asks the drive itself, so fall back to: a serial-less disk whose model is a
+    prefix of the certificate's model (or the reverse), and finally the only disk in the machine if it has no serial.
+    """
+    disks = dev.disks
+    s = (serial or "").strip().lower()
+    if s:
+        for c in disks:
+            if c.serial and c.serial.lower() == s:
+                return c
+    blank = [c for c in disks if not c.serial]
+    m = _norm_model(model)
+    if m:
+        hits = [c for c in blank if _norm_model(c.model) and (_norm_model(c.model) in m or m in _norm_model(c.model))]
+        if len(hits) == 1:
+            return hits[0]
+    if len(disks) == 1 and not disks[0].serial:
+        return disks[0]
+    return None
+
+
+def attach_wipe(db: Session, dev: Device, w, component: Component | None = None) -> Component | None:
+    """Point a wipe record at *dev* and, when a disk can be identified, at that disk.
+    Fills in what the inventory could not read: the drive serial and the full model name come from the certificate."""
+    w.device_id = dev.id
+    comp = component or match_disk(dev, w.drive_serial, w.drive_model)
+    if comp is None:
+        return None
+    w.component_id = comp.id
+    if not comp.serial and w.drive_serial:
+        comp.serial = clean_serial(w.drive_serial)
+    if w.drive_model and len(w.drive_model) > len(comp.model or "") and _norm_model(w.drive_model).startswith(_norm_model(comp.model)):
+        comp.model = w.drive_model.strip()
+    return comp
+
+
+def relink_wipes(db: Session, dev: Device, actor: str = "system") -> int:
+    """Attach this device's loose wipe records to its disks. Returns how many were linked."""
+    n = 0
+    for w in dev.wipes:
+        if w.component_id is None and attach_wipe(db, dev, w) is not None:
+            n += 1
+    if n:
+        db.flush()
+        db.expire(dev, ["components", "wipes"])
+        recompute_wipe_status(db, dev, actor=actor)
+    return n
+
+
 _VENDOR_MAP = {"hewlett-packard": "HP", "hp inc.": "HP", "hp": "HP", "lenovo": "Lenovo", "dell inc.": "Dell", "dell": "Dell",
                "asustek computer inc.": "ASUS", "asustek": "ASUS", "micro-star international co., ltd.": "MSI",
                "msi": "MSI", "acer": "Acer", "apple inc.": "Apple", "fujitsu": "Fujitsu", "fujitsu client computing limited": "Fujitsu",
@@ -149,9 +205,12 @@ def apply_inventory(db: Session, report: InventoryReport, actor: str = "agent") 
     # Replace components wholesale: the agent sees the truth at boot time.
     # Keep wipe records pointing at old disk rows by re-linking on serial afterwards.
     old_disks = {c.serial.lower(): c for c in dev.components if c.kind == "disk" and c.serial}
+    old_wipes = [w for c in dev.components if c.kind == "disk" for w in c.wipes]
     for comp in list(dev.components):
         db.delete(comp)
     db.flush()
+    for w in old_wipes:
+        w.component_id = None
 
     disks = []
     for c in report.components:
@@ -169,6 +228,11 @@ def apply_inventory(db: Session, report: InventoryReport, actor: str = "agent") 
             old = old_disks[comp.serial.lower()]
             for w in list(old.wipes):
                 w.component_id = comp.id
+
+    db.flush()
+    db.expire(dev, ["components", "wipes"])
+    relink_wipes(db, dev, actor=actor)  # serial-less disks, swapped drives: match on model / only disk
+    disks = dev.disks
 
     dev.storage_summary = ", ".join(f"{d.size_human} {('NVMe' if 'nvme' in (d.attributes.get('bus') or '').lower() else d.attributes.get('type') or '')}".strip() for d in disks) or None
     dev.hardware_json = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)

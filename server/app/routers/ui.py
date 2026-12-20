@@ -108,6 +108,9 @@ def new_device(db: Session = Depends(get_db), asset_tag: str = Form(""), serial:
 @router.get("/devices/{tag}", response_class=HTMLResponse)
 def device_page(tag: str, request: Request, db: Session = Depends(get_db)):
     dev = _dev_or_404(db, tag)
+    if devsvc.relink_wipes(db, dev, actor="portal"):  # certificates that arrived before the disk could be identified
+        db.commit()
+        db.refresh(dev)
     reasons = grading.refresh_suggestion(dev)
     return render(request, "device.html", dev=dev, grade_reasons=reasons, plan=pipeline.summary(dev),
                   qr=qr_svg(f"{settings.base_url}/go?tag={dev.asset_tag}", scale=3))
@@ -248,11 +251,7 @@ def ui_link_wipe(wipe_id: int, db: Session = Depends(get_db), asset_tag: str = F
     dev = devsvc.get_by_tag(db, asset_tag)
     if not w or not dev:
         raise HTTPException(404)
-    w.device_id = dev.id
-    if w.drive_serial:
-        for c in dev.disks:
-            if c.serial and c.serial.lower() == w.drive_serial.lower():
-                w.component_id = c.id
+    devsvc.attach_wipe(db, dev, w)
     db.flush()
     db.refresh(dev)
     devsvc.recompute_wipe_status(db, dev)

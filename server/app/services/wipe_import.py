@@ -192,6 +192,10 @@ def reparse(db: Session, rec: WipeRecord) -> WipeRecord:
         d = db.get(Device, rec.device_id)
         if d is not None:
             db.refresh(d)
+            if rec.component_id is None:
+                devsvc.attach_wipe(db, d, rec)
+                db.flush()
+                db.refresh(d)
             devsvc.recompute_wipe_status(db, d)
     return rec
 
@@ -208,6 +212,8 @@ def import_file(db: Session, stored: Path, *, source: str, system_serial: str | 
     for d in parsed:
         serial = d.get("serial") or drive_serial_hint
         comp = devsvc.find_component_by_serial(db, serial) if serial else None
+        if comp is None and dev is not None:
+            comp = devsvc.match_disk(dev, serial, d.get("model"))
         rec = WipeRecord(
             drive_serial=serial, drive_model=d.get("model"), system_serial=devsvc.clean_serial(system_serial),
             method=d.get("method"), rounds=d.get("rounds"), verify=d.get("verify"), status=d.get("status", "unknown"),
@@ -221,6 +227,7 @@ def import_file(db: Session, stored: Path, *, source: str, system_serial: str | 
         if comp is not None:
             rec.component_id = comp.id
             rec.device_id = comp.device_id
+            devsvc.attach_wipe(db, comp.device, rec, component=comp)  # backfill serial/model on the disk
         elif dev is not None:
             rec.device_id = dev.id
         db.add(rec)

@@ -427,15 +427,10 @@ def link_wipe(wipe_id: int, asset_tag: str = Query(...), component_id: int | Non
     dev = devsvc.get_by_tag(db, asset_tag)
     if not w or not dev:
         raise HTTPException(404, "wipe record or device not found")
-    w.device_id = dev.id
-    if component_id and any(c.id == component_id for c in dev.components):
-        w.component_id = component_id
-    elif w.drive_serial:
-        for c in dev.disks:
-            if c.serial and c.serial.lower() == w.drive_serial.lower():
-                w.component_id = c.id
+    chosen = next((c for c in dev.components if c.id == component_id), None) if component_id else None
+    devsvc.attach_wipe(db, dev, w, component=chosen)
     db.flush()
     db.refresh(dev)
     devsvc.recompute_wipe_status(db, dev)
     db.commit()
-    return {"ok": True, "asset_tag": dev.asset_tag, "status": dev.status}
+    return {"ok": True, "asset_tag": dev.asset_tag, "status": dev.status, "component_id": w.component_id}

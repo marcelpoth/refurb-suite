@@ -146,10 +146,17 @@ def ram_modules() -> tuple[list[dict], int]:
 
 
 def smart(dev: str) -> dict:
+    return smart_full(dev)[0]
+
+
+def smart_full(dev: str) -> tuple[dict, dict]:
+    """(health summary, identity) from smartctl. Identity = what the drive itself reports (model_name, serial_number):
+    lsblk gets those from sysfs, which is empty / cut to 16 chars behind some SATA controllers (Dell RAID-on mode)."""
     try:
         j = json.loads(sh(f"smartctl -j -a /dev/{dev}", timeout=60) or "{}")
     except ValueError:
-        return {}
+        return {}, {}
+    ident = {"model": (j.get("model_name") or "").strip(), "serial": (j.get("serial_number") or "").strip()}
     h = {}
     if "smart_status" in j:
         h["smart_passed"] = j["smart_status"].get("passed")
@@ -173,7 +180,7 @@ def smart(dev: str) -> dict:
             h["uncorrectable"] = raw
         elif attr["id"] in (177, 231, 233) and "wear" in name.lower() or name.lower() in ("percent_lifetime_remain", "media_wearout_indicator"):
             h["wear_remaining_pct"] = attr.get("value")
-    return h
+    return h, ident
 
 
 def disks() -> list[dict]:
@@ -189,9 +196,17 @@ def disks() -> list[dict]:
             continue
         bus = d.get("tran") or ("nvme" if d["name"].startswith("nvme") else "")
         kind = "NVMe SSD" if bus == "nvme" else ("HDD" if d.get("rota") else "SSD")
-        out.append({"kind": "disk", "vendor": (d.get("vendor") or "").strip() or None, "model": (d.get("model") or "").strip(),
-                    "serial": (d.get("serial") or "").strip(), "size": int(d["size"]), "slot": d["name"],
-                    "health": smart(d["name"]), "attributes": {"bus": bus, "type": kind}})
+        health, ident = smart_full(d["name"])
+        model = (d.get("model") or "").strip()
+        serial = (d.get("serial") or "").strip()
+        # Prefer what the drive answers to ATA/NVMe IDENTIFY: same source nwipe prints on the certificate.
+        if ident.get("serial"):
+            serial = ident["serial"]
+        if len(ident.get("model") or "") > len(model):
+            model = ident["model"]
+        out.append({"kind": "disk", "vendor": (d.get("vendor") or "").strip() or None, "model": model,
+                    "serial": serial, "size": int(d["size"]), "slot": d["name"],
+                    "health": health, "attributes": {"bus": bus, "type": kind}})
     return out
 
 

@@ -164,3 +164,35 @@ def test_condition_report_pdf(client):
     assert "Erasure Certificate S4ELNX0M123456" in text  # appendix present
     ev = [e["note"] for e in client.get(f"/api/devices/{tag}").json()["events"] if e["note"].startswith("Condition report")][-1]
     assert "sha256" in ev and "1 certificate" in ev
+
+
+def test_wipe_matches_disk_without_serial(client):
+    """Dell RAID-on SATA: the agent sees model 'SAMSUNG SSD PM87' and no serial, nwipe prints the real serial."""
+    import copy
+    inv = copy.deepcopy(SAMPLE_INVENTORY)
+    inv.update(serial="NOSER7060", asset_tag=None)
+    inv["components"] = [{"kind": "disk", "model": "SAMSUNG SSD PM87", "serial": "", "size": 256060514304,
+                          "slot": "sda", "attributes": {"bus": "sata", "type": "SSD"}}]
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    log = SAMPLE_NWIPE_LOG.replace("/dev/nvme0n1", "/dev/sda").replace("NVMe", "ATA") \
+        .replace("MZVLB256HAHQ", "SAMSUNG SSD PM871b M.2 2280 256GB").replace("S4ELNX0M123456", "S3U0NX0M855682")
+    r = client.put("/api/ingest/wipe-file", content=log.encode(),
+                   headers={"X-Filename": "nwipe_log_7060.txt", "X-System-Serial": "NOSER7060"})
+    assert r.status_code == 200, r.text
+    dev = client.get(f"/api/devices/{tag}").json()
+    disk = next(c for c in dev["components"] if c["kind"] == "disk")
+    assert disk["serial"] == "S3U0NX0M855682"            # backfilled from the certificate
+    assert disk["model"].startswith("SAMSUNG SSD PM871b")  # full name replaces the 16-char sysfs one
+    assert dev["status"] == "wiped"
+    page = client.get(f"/devices/{tag}").text
+    assert "not wiped" not in page and ">wiped<" in page
+
+    # a certificate that arrived while the machine was unknown, then linked by hand: same matching applies
+    inv2 = copy.deepcopy(inv); inv2["serial"] = "NOSER7061"
+    tag2 = client.post("/api/ingest/inventory", json=inv2).json()["asset_tag"]
+    loose = log.replace("S3U0NX0M855682", "S3U0NX0M999999")
+    rec = client.put("/api/ingest/wipe-file", content=loose.encode(), headers={"X-Filename": "nwipe_log_x.txt"}).json()["records"][0]
+    r = client.post(f"/api/wipes/{rec['id']}/link", params={"asset_tag": tag2}).json()
+    assert r["component_id"] is not None and r["status"] == "wiped"
+    disk2 = next(c for c in client.get(f"/api/devices/{tag2}").json()["components"] if c["kind"] == "disk")
+    assert disk2["serial"] == "S3U0NX0M999999"

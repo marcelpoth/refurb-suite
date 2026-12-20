@@ -382,7 +382,8 @@ def deploy_plan(serial: str | None = None, asset_tag: str | None = None, force: 
     db.add(TestRun(device_id=dev.id, kind="windows_plan_requested", status="pass", finished_at=utcnow(),
                    summary=f"WinPE asked for plan: proceed={proceed} {reason or ''}"))
     db.commit()
-    return DeployPlan(asset_tag=dev.asset_tag, hostname="*",  # "*": Windows generates DESKTOP-XXXXXXX like a retail install; the asset tag stays off the machine, manufacturer=dev.manufacturer,
+    # hostname "*": Windows generates DESKTOP-XXXXXXX like a retail install; the asset tag stays off the machine
+    return DeployPlan(asset_tag=dev.asset_tag, hostname="*", manufacturer=dev.manufacturer,
                       product_name=dev.product_name, plan=plan, edition=edition,
                       product_key=dev.windows_product_key if plan == "purchased" else None,
                       driver_folder=_driver_folder(dev), locale=settings.windows_locale, timezone=settings.windows_timezone,

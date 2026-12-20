@@ -488,9 +488,22 @@ def kiosk(report: dict, asset_tag: str) -> None:
             newest = sorted((t for t in dev["tests"] if t["kind"] == "functional"), key=lambda t: t.get("id") or 0)[-1]
             say(f"functional result saved on server ({newest.get('status')}); closing in 20 s (Ctrl+C on tty2 to stay)")
             time.sleep(20)
-            proc.terminate()
+            close_kiosk(proc)
             return newest.get("status")
     return None
+
+
+def close_kiosk(proc: subprocess.Popen) -> None:
+    """Tear the browser down hard and give the text console back, so the hand-off to reboot/poweroff cannot hang
+    on a compositor or GPU process that ignores SIGTERM."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    sh("pkill -9 chromium; pkill -9 cage", timeout=10)
+    sh("chvt 1", timeout=5)
+    sh("rc-service seatd stop; rc-service dbus stop", timeout=20)
 
 
 def plan_advance(stage: str, ok: bool, reason: str | None = None) -> str | None:
@@ -503,14 +516,15 @@ def plan_advance(stage: str, ok: bool, reason: str | None = None) -> str | None:
 
 
 def finish(action: str | None) -> int:
-    if action == "reboot":
-        say("pipeline continues after reboot")
-        time.sleep(3)
-        sh("reboot")
-    else:
-        say("done, powering off")
-        time.sleep(3)
-        sh("poweroff")
+    cmd = "reboot" if action == "reboot" else "poweroff"
+    say("pipeline continues after reboot" if cmd == "reboot" else "done, powering off")
+    time.sleep(3)
+    sh(f"sync; {cmd}", timeout=30)          # the polite way: init stops services, then acts
+    for _ in range(45):
+        time.sleep(1)
+    say(f"init did not {cmd} within 45 s; forcing it")
+    sh(f"sync; {cmd} -f", timeout=30)        # busybox -f: the syscall directly, no init
+    time.sleep(10)
     return 0
 
 

@@ -1,5 +1,10 @@
 # Windows 11 deployment
 
+**Boot order can stay "network first".** Once WinPE has started Windows Setup, the server answers every later network
+boot of that machine with "boot from local disk" (no menu, no 20 s wait) until the audit script reports the machine
+sealed or Setup reports a failure, or six hours have passed. The pipeline's Windows stage is marked done at that same
+moment, so Setup's reboots can never land in WinPE again.
+
 ## How it works
 
 1. iPXE loads WinPE over HTTP with wimboot (`boot.wim`, `BCD`, `boot.sdi` from the share's `winpe/` folder, wimboot from `netboot/http/winpe`).

@@ -8,7 +8,7 @@ server says there is more to do, or powers off when the plan is finished or halt
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
@@ -104,8 +104,31 @@ def halt(db: Session, dev: Device, reason: str) -> None:
         db.flush()
 
 
+WINDOWS_INSTALL_WINDOW = timedelta(hours=6)
+
+
+def windows_in_progress(dev: Device) -> datetime | None:
+    """When WinPE has launched Windows Setup and neither 'sealed' nor 'failed' has come back yet, return the start time.
+
+    Windows Setup reboots the machine two or three times before the audit script seals it. With the network first in
+    the boot order every one of those reboots comes back here, so the answer must be 'boot the local disk', not the menu
+    and never the Windows stage again. Six hours after the start the menu returns, so a dead install can be rescued.
+    """
+    for t in sorted(dev.tests, key=lambda t: (t.created_at, t.id), reverse=True):
+        if t.kind in ("windows_sealed", "windows_failed"):
+            return None
+        if t.kind == "windows_setup_started":
+            return t.created_at if utcnow() - t.created_at < WINDOWS_INSTALL_WINDOW else None
+    return None
+
+
 def boot_script(dev: Device | None) -> str:
     """The iPXE snippet the menu chains on every boot."""
+    if dev is not None:
+        started = windows_in_progress(dev)
+        if started:
+            return (f"#!ipxe\necho Windows install in progress on {dev.asset_tag} (Setup started {started:%H:%M} UTC): "
+                    f"booting from local disk\nset plan_stage local\nset plan_opts\n")
     stage = current_stage(dev) if dev else None
     if not stage:
         return "#!ipxe\nexit\n"

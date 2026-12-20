@@ -131,7 +131,7 @@
     try {
       const r = await fetch('/api/ingest/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ asset_tag: tag, kind: 'functional', status, started_at: startedAt, finished_at: new Date().toISOString(), summary, results }) });
       const j = await r.json();
-      app.innerHTML += `<ul class="summary">${steps.map(s => `<li>${results[s.id]?.result === 'pass' ? '✅' : results[s.id]?.result === 'fail' ? '❌' : '⏭'} ${s.title} ${results[s.id]?.note ? '— ' + results[s.id].note : ''}</li>`).join('')}</ul><p class="progress">Saved. Device ${j.asset_tag} is now <b>${j.status}</b>, suggested grade ${j.grade_suggested || '?'}. You can power off.</p><div class="toolbar"><button onclick="location.href='/devices/${tag}'">Open device</button><button onclick="location.reload()">Run again</button></div>`;
+      app.innerHTML += `<ul class="summary">${steps.map(s => `<li>${results[s.id]?.result === 'pass' ? '✅' : results[s.id]?.result === 'fail' ? '❌' : '⏭'} ${s.title} ${results[s.id]?.note ? '— ' + results[s.id].note : ''}</li>`).join('')}</ul><p class="progress">Saved. Device ${j.asset_tag} is now <b>${j.status}</b>, suggested grade ${j.grade_suggested || '?'}.</p><p class="progress">The bench agent closes this screen in about 20 s and then reboots (pipeline) or powers off (manual run) by itself.</p><div class="toolbar"><button onclick="location.href='/devices/${tag}'">Open device</button><button onclick="location.reload()">Run again</button></div>`;
     } catch (e) { app.innerHTML += `<p class="bad">Could not save: ${e}</p>`; }
   }
   show();

@@ -209,8 +209,10 @@ def ingest_windows(body: WindowsStatus, db: Session = Depends(get_db)):
         devsvc.set_status(db, dev, "os_installed", note=f"Windows 11 {dev.windows_edition or ''} sealed, activation: {body.activation}", actor="winpe")
     elif body.stage == "failed":
         devsvc.set_status(db, dev, "needs_repair", note=f"Windows install failed: {body.details.get('error', '')}", actor="winpe")
-    if body.stage in ("applied", "failed") and pipeline.current_stage(dev) == "windows":
-        pipeline.advance(db, dev, "windows", body.stage == "applied", body.details.get("error") if body.stage == "failed" else None)
+    # The pipeline's Windows stage is over once Setup is running: from here Windows owns the machine through its
+    # reboots and the audit script. 'applied' may never arrive (Setup can reboot before WinPE reports it).
+    if body.stage in ("setup_started", "applied", "failed") and pipeline.current_stage(dev) == "windows":
+        pipeline.advance(db, dev, "windows", body.stage != "failed", body.details.get("error") if body.stage == "failed" else None)
     db.commit()
     return {"asset_tag": dev.asset_tag, "status": dev.status}
 
@@ -289,7 +291,7 @@ class PlanAdvance(BaseModel):
 def boot_next(serial: str = "", db: Session = Depends(get_db)):
     """Called by boot.ipxe on every boot: an iPXE snippet that jumps to the pending stage, or just exits."""
     dev = devsvc.get_by_serial(db, serial) if serial else None
-    if dev and pipeline.current_stage(dev) == "windows":
+    if dev and not pipeline.windows_in_progress(dev) and pipeline.current_stage(dev) == "windows":
         _, proceed, reason = windows_preflight(dev)
         if not proceed:
             pipeline.halt(db, dev, f"Windows install not possible: {reason}")

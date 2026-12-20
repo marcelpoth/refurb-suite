@@ -196,3 +196,32 @@ def test_wipe_matches_disk_without_serial(client):
     assert r["component_id"] is not None and r["status"] == "wiped"
     disk2 = next(c for c in client.get(f"/api/devices/{tag2}").json()["components"] if c["kind"] == "disk")
     assert disk2["serial"] == "S3U0NX0M999999"
+
+
+def test_windows_install_boots_local_until_sealed(client):
+    """Setup reboots 2-3 times; each PXE boot in between must go to the local disk, not back into WinPE or the menu."""
+    import copy
+    assert "set plan_stage inventory" in client.get("/api/boot/start", params={"serial": "WINLOOP1", "plan": "standard_windows"}).text
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="WINLOOP1", asset_tag=None)
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    for stage in ("inventory", "wipe", "burnin", "functional"):
+        client.post("/api/plan/advance", json={"serial": "WINLOOP1", "stage": stage, "ok": True})
+    assert "set plan_stage windows" in client.get("/api/boot/next", params={"serial": "WINLOOP1"}).text
+    client.post("/api/ingest/windows", json={"serial": "WINLOOP1", "stage": "winpe_start", "details": {}})
+    assert "set plan_stage windows" in client.get("/api/boot/next", params={"serial": "WINLOOP1"}).text  # WinPE may retry
+    client.post("/api/ingest/windows", json={"serial": "WINLOOP1", "stage": "setup_started", "details": {"disk": "x"}})
+    plan = client.get(f"/api/devices/{tag}").json()["plan"]
+    assert plan["state"] == "done" and "windows" in plan["done"]
+    for _ in range(3):  # Setup's reboots
+        assert "set plan_stage local" in client.get("/api/boot/next", params={"serial": "WINLOOP1"}).text
+    client.post("/api/ingest/windows", json={"serial": "WINLOOP1", "stage": "sealed", "edition": "Pro", "activation": "Licensed", "details": {}})
+    assert client.get("/api/boot/next", params={"serial": "WINLOOP1"}).text.strip() == "#!ipxe\nexit"
+    assert client.get(f"/api/devices/{tag}").json()["status"] == "os_installed"
+
+    # a manual install from the menu (no pipeline) gets the same protection, and a failure gives the menu back
+    inv2 = copy.deepcopy(SAMPLE_INVENTORY); inv2.update(serial="WINLOOP2", asset_tag=None)
+    client.post("/api/ingest/inventory", json=inv2)
+    client.post("/api/ingest/windows", json={"serial": "WINLOOP2", "stage": "setup_started", "details": {}})
+    assert "set plan_stage local" in client.get("/api/boot/next", params={"serial": "WINLOOP2"}).text
+    client.post("/api/ingest/windows", json={"serial": "WINLOOP2", "stage": "failed", "details": {"error": "setup.exe exit 1"}})
+    assert client.get("/api/boot/next", params={"serial": "WINLOOP2"}).text.strip() == "#!ipxe\nexit"

@@ -130,8 +130,10 @@ if ($driverPath) {
   $driverXml = "<component name=`"Microsoft-Windows-PnpCustomizationsWinPE`" processorArchitecture=`"amd64`" publicKeyToken=`"31bf3856ad364e35`" language=`"neutral`" versionScope=`"nonSxS`" xmlns:wcm=`"http://schemas.microsoft.com/WMIConfig/2002/State`"><DriverPaths><PathAndCredentials wcm:action=`"add`" wcm:keyValue=`"1`"><Path>$driverPath</Path><Credentials><Domain>$($cfg.server_ip)</Domain><Username>$($cfg.smb_user)</Username><Password>$($cfg.smb_password)</Password></Credentials></PathAndCredentials></DriverPaths></component>"
 }
 # Windows limits a RunSynchronous <Path> to 259 characters, so this only fetches audit.ps1 (retrying until the network is up)
-# and starts it; the script asks the server for the asset tag and company details itself.
-$auditCmd = "powershell -nop -ep Bypass -c `"md C:\Refurb -Force|Out-Null;1..90|%{try{iwr http://$($cfg.server_ip):$($cfg.http_port)/windows/audit.ps1 -OutFile C:\Refurb\audit.ps1 -UseBasicParsing;break}catch{sleep 5}};C:\Refurb\audit.ps1 -Server $($cfg.api)`""
+# and starts it; the script asks the server for the asset tag itself. A real for-loop on purpose: 'break' inside
+# ForEach-Object (1..90|%{...}) has no loop to leave and ends the whole command, so audit.ps1 was saved but never run.
+# curl.exe ships with Windows 10 1803+; -f leaves no file behind on an HTTP error, $? is its exit status.
+$auditCmd = "powershell -nop -ep Bypass -c `"md C:\Refurb -Force|Out-Null;for(`$i=0;`$i -lt 90;`$i++){curl.exe -sfo C:\Refurb\audit.ps1 http://$($cfg.server_ip):$($cfg.http_port)/windows/audit.ps1;if(`$?){break};sleep 5};C:\Refurb\audit.ps1 -Server $($cfg.api)`""
 if ($auditCmd.Length -gt 259) { Say "audit command is $($auditCmd.Length) characters, Windows allows 259" Red }
 $xml = $xml.Replace('__DISK_CONFIGURATION__', $diskConfig).Replace('__INSTALL_TO__', $installTo).Replace('__IMAGE_SELECT__', $imageSelect)
 $xml = $xml.Replace('__PRODUCT_KEY__', $keyXml).Replace('__DRIVER_PATHS__', $driverXml).Replace('__HOSTNAME__', $plan.hostname)

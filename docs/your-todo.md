@@ -65,6 +65,7 @@ local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the cloc
 | iPXE loads, then "Could not boot: connection timed out" on a URL | nginx not reachable on port 80 | `docker compose ps`; firewall on the server host |
 | ShredOS kernel loads for minutes | Still fetched over TFTP | Check the menu goes through `http://…`, not tftp |
 | UEFI machine ignores network entry | Secure Boot on | Turn it off |
+| Windows stays in audit mode, sysprep window waiting for a click, nothing from `audit_start` on in the portal | Launcher in the unattend ended after the download (`break` inside ForEach-Object) | Fixed in deploy.ps1 (fetched live by WinPE, no rebuild). To finish a machine already sitting there: admin PowerShell `C:\Refurb\audit.ps1 -Server http://SERVER_IP:8000` |
 | Machine sits on the functional-test result screen and never reboots | Hand-off from browser to reboot stalled | Fixed in the agent: the kiosk is killed, the console comes back, and `reboot -f` follows after 45 s. Rebuild the overlay (`sh update.sh`) |
 | Menu shows but keyboard does nothing (mouse never works in iPXE) | Full iPXE build grabbed the USB controller | DHCP option 67 → `netboot.xyz-snp.efi`; or queue a pipeline in the portal, which skips the menu |
 | Alpine: "no apkovl" or packages fail | Overlay not built / `SERVER_IP` changed | `python3 agent/build-overlay.py`, check `netboot/http/alpine/` |

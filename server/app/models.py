@@ -83,6 +83,8 @@ class Device(Base, JsonMixin):
     hardware_json: Mapped[str | None] = mapped_column(Text)        # full raw agent report
     plan_json: Mapped[str | None] = mapped_column(Text)            # bench pipeline state (services/pipeline.py)
     medusa_product_id: Mapped[str | None] = mapped_column(String(64))
+    # Medusa purchase order line ("Begagnat inköp") the device was bought on, set by the purchase import
+    medusa_po_item_id: Mapped[str | None] = mapped_column(String(64), index=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

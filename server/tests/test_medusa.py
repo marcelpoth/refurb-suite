@@ -10,7 +10,7 @@ def test_build_payload_is_draft_with_sku_and_price():
     assert p["status"] == "draft"
     assert p["title"] == "Dell Latitude 7400"
     assert p["variants"][0]["sku"] == "YL-00042"
-    assert p["variants"][0]["prices"][0] == {"amount": 349500, "currency_code": "sek"}
+    assert p["variants"][0]["prices"][0] == {"amount": 3495.0, "currency_code": "sek"}  # Medusa v2: major units
     assert "Skick: B" in p["description"]
     assert "Windows 11 Pro" in p["description"]
     assert p["metadata"]["asset_tag"] == "YL-00042"

@@ -37,6 +37,8 @@ def migrate(engine) -> None:
         # components.size was INTEGER (32-bit) in the first release: a disk size in bytes overflows it
         conn.exec_driver_sql("ALTER TABLE components ALTER COLUMN size TYPE BIGINT")
         conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN IF NOT EXISTS plan_json TEXT")
+        conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN IF NOT EXISTS medusa_po_item_id VARCHAR(64)")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_devices_medusa_po_item_id ON devices (medusa_po_item_id)")
 
 
 @asynccontextmanager

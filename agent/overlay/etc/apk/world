@@ -20,3 +20,5 @@ wireless-regdb
 curl
 eudev
 udev-init-scripts
+wipefs
+blockdev

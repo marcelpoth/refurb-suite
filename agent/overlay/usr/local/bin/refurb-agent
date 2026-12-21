@@ -42,6 +42,7 @@ SERVER = OPTS.get("refurb_server", "http://192.168.1.10:8000").rstrip("/")
 MODE = OPTS.get("refurb_mode", "inventory")
 PLAN = OPTS.get("refurb_plan") == "1"   # part of a server-driven pipeline: report the stage, reboot if more follows
 TOKEN = OPTS.get("refurb_token", "")
+PREWIPE = OPTS.get("refurb_prewipe") == "1"   # a wipe stage follows: make the disks unbootable right after the inventory
 BURNIN_MINUTES = int(OPTS.get("refurb_burnin_minutes", "30"))
 DISK_WRITE_TEST = OPTS.get("refurb_disk_write", "0") == "1"
 MAX_TEMP_C = int(OPTS.get("refurb_max_temp", "95"))
@@ -339,6 +340,38 @@ def arm_network_boot() -> str:
     return f"firmware did not accept BootNext=Boot{e['num']} {e['name']}; the boot order must put the network first"
 
 
+def internal_disks() -> list[dict]:
+    """Block devices the pipeline may destroy: whole internal disks, never USB/removable/read-only ones."""
+    try:
+        j = json.loads(sh("lsblk -J -b -d -o NAME,SIZE,TRAN,TYPE,RM,RO") or "{}")
+    except ValueError:
+        return []
+    return [d for d in j.get("blockdevices", [])
+            if d.get("type") == "disk" and d.get("size") and not d.get("rm") and not d.get("ro")
+            and (d.get("tran") or "") != "usb" and not d["name"].startswith(("loop", "zram", "ram", "sr", "fd"))]
+
+
+def destroy_boot_structures() -> str:
+    """Make every internal disk unbootable before ShredOS gets to it: filesystem and partition signatures removed,
+    the first 64 MiB (MBR, GPT, start of the EFI system partition) and the last MiB (backup GPT) zeroed. The firmware's
+    "Windows Boot Manager" entry then points at a partition that no longer exists and is skipped. This is not the
+    erasure (ShredOS does that and writes the certificate); it only takes the old OS out of the boot race."""
+    done, failed = [], []
+    for d in internal_disks():
+        dev, mib = f"/dev/{d['name']}", int(d["size"]) // (1024 * 1024)
+        sh(f"wipefs -af {dev}* 2>/dev/null", timeout=60)
+        head = sh(f"dd if=/dev/zero of={dev} bs=1M count={min(64, mib)} conv=fsync 2>&1 && echo DD_OK", timeout=120)
+        tail = sh(f"dd if=/dev/zero of={dev} bs=1M seek={max(mib - 1, 0)} count=1 conv=fsync 2>&1 && echo DD_OK", timeout=60)
+        sh(f"blockdev --rereadpt {dev} 2>/dev/null; sync", timeout=30)
+        (done if "DD_OK" in head and "DD_OK" in tail else failed).append(d["name"])
+    if not done and not failed:
+        return "no internal disk found to make unbootable"
+    msg = f"made unbootable (partition tables zeroed): {', '.join(done)}" if done else ""
+    if failed:
+        msg += ("; " if msg else "") + f"could not zero {', '.join(failed)}"
+    return msg
+
+
 def disarm_network_boot() -> None:
     """Powering off at the end of a plan: a BootNext left behind would fire at the customer's first power-on."""
     if os.path.isdir("/sys/firmware/efi"):
@@ -593,13 +626,15 @@ def plan_advance(stage: str, ok: bool, reason: str | None = None, note: str | No
     return r.get("next")
 
 
-def finish_stage(stage: str, ok: bool, reason: str | None = None) -> int:
+def finish_stage(stage: str, ok: bool, reason: str | None = None, extra: str | None = None) -> int:
     """Report a pipeline stage and reboot into the next one or power off. The network boot is armed *before* asking the
     server, so the arming result travels with the report and shows on the device page; a reboot that lands on a disk
-    that still holds Windows would otherwise stall the pipeline there."""
+    that still holds Windows would otherwise stall the pipeline there. `extra` is prepended to that note."""
     note = arm_network_boot() if PLAN else None
     if note:
         say(note)
+    if extra:
+        note = f"{extra}; {note}" if note else extra
     action = plan_advance(stage, ok, reason, note)
     if PLAN and action != "reboot":
         disarm_network_boot()
@@ -647,7 +682,12 @@ def main() -> int:
     json.dump(report, open("/tmp/inventory.json", "w"), indent=1, default=str)
 
     if MODE == "inventory":
-        return finish_stage("inventory", True)
+        extra = None
+        if PLAN and PREWIPE:
+            say("a wipe stage follows: making the disks unbootable now so no reboot can land in the old Windows")
+            extra = destroy_boot_structures()
+            say(extra)
+        return finish_stage("inventory", True, extra=extra)
 
     if MODE in ("burnin", "full"):
         r = burnin(report)

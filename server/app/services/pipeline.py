@@ -160,6 +160,11 @@ def boot_script(dev: Device | None) -> str:
     if not stage:
         return "#!ipxe\nexit\n"
     opts = "refurb_plan=1" if stage in ("inventory", "burnin", "functional") else ""
+    plan = get(dev)
+    if stage == "inventory" and "wipe" in plan["stages"][plan["stages"].index("inventory") + 1:]:
+        # A wipe follows: the agent may already make the disks unbootable (partition tables zeroed) once the
+        # inventory is uploaded, so no reboot on the way to ShredOS can land in the previous owner's Windows.
+        opts += " refurb_prewipe=1"
     return (f"#!ipxe\necho Pipeline {get(dev)['name']} for {dev.asset_tag}: next stage is {STAGE_TITLES[stage]}\n"
             f"set plan_stage {STAGE_LABELS[stage]}\nset plan_opts {opts}\n")
 

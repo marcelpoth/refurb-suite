@@ -89,6 +89,11 @@ test) **halts** the plan with the reason shown on the device page, and the machi
 counts as done only when every disk the inventory saw has a successful certificate on the server: a ShredOS that
 found no drive (RAID/VMD mode) halts the plan instead of handing an unwiped disk to burn-in or Windows.
 
+In every plan that contains a wipe, the inventory stage also makes the disks unbootable as soon as the inventory is
+uploaded (partition tables and the first 64 MiB zeroed with `wipefs` and `dd`; USB and removable drives are never
+touched). The firmware then finds no "Windows Boot Manager" to fall back to. This is not the erasure: ShredOS still
+wipes the whole drive and writes the certificate. Plans without a wipe (*test_only*) leave the disk alone.
+
 Boot order: on UEFI machines the network entry only has to *exist* (UEFI network stack / PXE enabled), not be first.
 Before every pipeline reboot the agent arms a one-shot network boot (`efibootmgr -n`, the firmware's BootNext), so a
 disk that still holds the previous owner's Windows cannot hijack the reboot between inventory and the wipe. The

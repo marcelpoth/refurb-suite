@@ -113,6 +113,8 @@ def test_pipeline_sequence(client):
     # The menu starts a plan for a machine the server has never seen
     r = client.get("/api/boot/start", params={"serial": "PIPE-1", "plan": "standard"})
     assert r.status_code == 200 and "set plan_stage inventory" in r.text and "refurb_plan=1" in r.text
+    assert "refurb_prewipe=1" in r.text   # a wipe follows: the agent may make the disks unbootable after the inventory
+    assert "refurb_prewipe" not in client.get("/api/boot/start", params={"serial": "PIPE-T", "plan": "test_only"}).text
     # inventory stage: agent uploads, then reports the stage
     inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "PIPE-1"; inv["asset_tag"] = None
     inv["components"][0]["serial"] = "PIPE1DISK0001"   # its own disk, so the certificate below cannot link elsewhere

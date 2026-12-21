@@ -28,7 +28,8 @@
    machine comes back to PXE even while the disk still holds the previous Windows (the firmware boot order is untouched).
    When a wipe is part of the plan, the inventory stage additionally zeroes the partition tables of the internal disks
    right after uploading, so the old Windows cannot boot at all any more; ShredOS then does the real erasure.
-3. **Inventory + tests.** Netboot → *Inventory + burn-in + functional test* (one entry, about 35 minutes).
+3. **Inventory + tests.** Netboot → *More* → *Inventory + burn-in + functional test* (one run, about 35 minutes),
+   or the single steps on the main menu.
    * Inventory: 20 s. Creates the device if it did not exist (scan the label afterwards to merge: the agent sets the serial,
      you set the tag by opening the auto-created device and editing it, or boot with the label's tag typed at the iPXE prompt).
    * Burn-in: stress-ng CPU and RAM with verification, SMART short tests, fio read test on each disk, temperature and clock

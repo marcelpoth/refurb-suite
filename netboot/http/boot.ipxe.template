@@ -14,31 +14,37 @@ chain --autofree ${api}/api/boot/next?serial=${serial:uristring} ||
 isset ${plan_stage} && goto ${plan_stage} ||
 
 :start
+# Keep this menu at 20 lines or fewer (items + gaps). iPXE shows LINES-5 = 20 rows on an 80x25 console and scrolls in
+# whole pages, so if the default item ("local") lands on line 21 only the last page is visible: three entries and "...".
 menu Refurb bench  --  ${manufacturer} ${product}  S/N ${serial}  [${mac}]  ${ip}
-item --gap -- Pipeline (automatic: every stage runs after a reboot, no menu needed)
-item plan_unattended Inventory -> wipe -> burn-in -> Windows 11 install (nobody needed at the machine)
+item --gap -- Pipeline (automatic: every stage runs after a reboot, nobody needed)
+item plan_unattended Inventory -> wipe -> burn-in -> Windows 11 install   (default plan)
 item plan_standard  Inventory -> wipe -> burn-in -> functional test
-item plan_windows   Inventory -> wipe -> burn-in -> functional test -> Windows 11 install
-item plan_wipetest  Inventory -> wipe -> burn-in (nobody needed at the machine)
-item plan_cancel    Cancel this machine's pipeline
-item --gap -- Wipe (ShredOS)
-item shredos        ShredOS, interactive: pick drives and method
+item plan_windows   Inventory -> wipe -> burn-in -> functional test -> Windows 11
+item plan_wipetest  Inventory -> wipe -> burn-in
+item --gap -- Single steps
 item shredos_auto   ShredOS AUTONUKE: zero-fill EVERY drive, upload certificate, power off
-item --gap -- Bench (Alpine agent)
 item inventory      Inventory: collect specs, upload to server, power off
-item burnin         Inventory + 30 min burn-in (CPU, RAM, disk, temps), upload, power off
+item burnin         Inventory + 30 min burn-in (CPU, RAM, disk, temps), power off
 item functional     Inventory + guided functional test on screen
-item full           Inventory + burn-in + functional test
-item --gap -- Install
 item windows        Install Windows 11 (WinPE, unattended from inventory plan)
-item --gap -- Tools
-item memtest        Memtest86+
-item shell          Alpine Linux shell (root, no password)
-item debug          Alpine boot with early console on screen (troubleshooting)
+item --gap --
+item tools          More: interactive ShredOS, Memtest86+, shell, debug boot, cancel pipeline
 item local          Boot from local disk
 item reboot         Reboot
 item poweroff       Power off
 choose --default local --timeout 20000 target && goto ${target} || goto local
+
+:tools
+menu Refurb bench  --  more
+item shredos        ShredOS, interactive: pick drives and method
+item full           Inventory + burn-in + functional test (one run, no pipeline)
+item plan_cancel    Cancel this machine's pipeline
+item memtest        Memtest86+
+item shell          Alpine Linux shell (root, no password)
+item debug          Alpine boot with early console on screen (troubleshooting)
+item start          Back
+choose --default start --timeout 60000 target && goto ${target} || goto start
 
 :shredos
 imgfree

@@ -372,6 +372,19 @@ def destroy_boot_structures() -> str:
     return msg
 
 
+def hidden_drive_hint(report: dict) -> str:
+    """Why the inventory saw no disk. "RAID On" (Intel RST) on Dell/HP/Lenovo of the 8th-10th Core generation remaps the
+    NVMe drive into the SATA controller, where Linux has no driver for it, while the firmware's boot entries still name
+    the drive. Newer machines hide it behind VMD, which the agent handles with the vmd driver."""
+    raid = bool(re.search(r"RAID mode|RAID bus controller", sh("lspci", timeout=20)))
+    fw = [e.split(" ", 1)[-1] for e in ((report.get("raw", {}).get("efi_boot") or {}).get("order") or [])
+          if re.search(r"NVMe|SSD|HDD|SATA|M\.2|Disk", e, re.I) and "Boot Manager" not in e]
+    if raid or fw:
+        seen = f"the firmware lists {', '.join(fw)}" if fw else "the SATA controller is in RAID mode"
+        return f"no disk visible to Linux, but {seen}: SATA operation is 'RAID On' in BIOS setup; set it to AHCI and start again"
+    return "no disk found in this machine; nothing to wipe, test or install on"
+
+
 def disarm_network_boot() -> None:
     """Powering off at the end of a plan: a BootNext left behind would fire at the customer's first power-on."""
     if os.path.isdir("/sys/firmware/efi"):
@@ -680,6 +693,12 @@ def main() -> int:
     tag = res["asset_tag"]
     say(f"inventory saved as {tag} ({'new device' if res['created'] else 'updated'}), status {res['status']}, suggested grade {res.get('grade_suggested')}")
     json.dump(report, open("/tmp/inventory.json", "w"), indent=1, default=str)
+
+    if not any(c["kind"] == "disk" for c in report["components"]):
+        hint = hidden_drive_hint(report)
+        say(f"WARNING: {hint}")
+        if PLAN:  # a plan without a disk cannot wipe, burn in or install anything: stop here with the reason on the device page
+            return finish_stage(MODE if MODE in ("inventory", "burnin", "functional") else "inventory", False, hint)
 
     if MODE == "inventory":
         extra = None

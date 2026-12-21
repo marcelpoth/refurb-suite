@@ -88,7 +88,12 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
         # certificate is decided here, so a ShredOS that found no drive (RAID/VMD mode, missing driver) cannot
         # move the plan on to burn-in or a Windows install on an unwiped disk.
         missing = unwiped_disks(db, dev)
-        if missing:
+        if not dev.disks:
+            ok = False
+            reason = ("the inventory found no disk in this machine, so nothing could be wiped or certified. On Dell/HP/"
+                      "Lenovo this usually means SATA operation 'RAID On': the NVMe drive is hidden from Linux. Set it to "
+                      "AHCI in BIOS setup and start the pipeline again")
+        elif missing:
             ok = False
             reason = ("no successful wipe certificate for " + ", ".join(missing)
                       + " (ShredOS did not see or did not finish this drive; check the uploaded nwipe log under Wipes, "

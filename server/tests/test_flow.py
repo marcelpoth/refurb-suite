@@ -226,6 +226,23 @@ def test_wipe_stage_halts_when_nothing_was_wiped(client):
     assert client.get("/api/boot/next", params={"serial": "NOWIPE-1"}).text.strip() == "#!ipxe\nexit"
 
 
+def test_no_disk_means_no_wipe(client):
+    """A machine whose drive is hidden (RAID On): inventory has no disk, nwipe's log names no drive. Neither may count."""
+    import copy
+
+    client.get("/api/boot/start", params={"serial": "NODISK-1", "plan": "standard"})
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "NODISK-1"; inv["asset_tag"] = None
+    inv["components"] = [c for c in inv["components"] if c["kind"] != "disk"]
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    client.post("/api/plan/advance", json={"serial": "NODISK-1", "stage": "inventory", "ok": True})
+    # nwipe found nothing: the log has a header, no "Found" line and no status row
+    log = "[2026/12/21 19:17:01] notice: nwipe 0.38\n[2026/12/21 19:17:01] notice: Nwipe successfully completed\n"
+    client.put("/api/ingest/wipe-file", content=log.encode(), headers={"X-Filename": "nwipe_log_empty.txt", "X-System-Serial": "NODISK-1"})
+    assert client.get(f"/api/devices/{tag}").json()["wipes"] == []
+    r = client.post("/api/plan/advance", json={"serial": "NODISK-1", "stage": "wipe", "ok": True}).json()
+    assert r["state"] == "halted" and "found no disk" in r["reason"] and "AHCI" in r["reason"]
+
+
 def test_default_plan_is_unattended(client):
     """Menu / API without a plan name start the unattended plan: inventory → wipe → burn-in → Windows, no functional test."""
     r = client.get("/api/boot/start", params={"serial": "DEFPLAN-1"})

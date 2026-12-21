@@ -61,8 +61,9 @@ def _devname(x: str) -> str:
     return x[5:] if x.startswith("/dev/") else x
 
 
-def parse(text: str) -> list[dict]:
-    """Return one dict per drive found in the text."""
+def parse(text: str, certificate: bool = False) -> list[dict]:
+    """Return one dict per drive found in the text. `certificate`: the text came from a PDF, which is always about
+    exactly one drive even when it names neither serial nor model in a form we recognise."""
     drives: dict[str, dict] = {}
 
     for m in FOUND_RE.finditer(text):
@@ -91,6 +92,10 @@ def parse(text: str) -> list[dict]:
         serial_match = SERIAL_RE.search(text)
         serial = serial_match.group(1) if serial_match else None
         model_match = MODEL_RE.search(text)
+        if not certificate and not serial and not model_match:
+            # A text log naming neither a drive serial nor a model: nwipe ran but found no drive. Recording a
+            # "success" for no drive would let the pipeline believe the machine was wiped.
+            return []
         status = "success" if SUCCESS_WORDS.search(text) and not re.search(r"\bFAILED\b", text) else "failed" if FAIL_WORDS.search(text) else "unknown"
         drives[(serial or "?").lower()] = {"serial": serial, "model": model_match.group(1).strip() if model_match else None, "status": status}
 
@@ -164,7 +169,7 @@ def reparse(db: Session, rec: WipeRecord) -> WipeRecord:
     if not path.exists():
         return rec
     text = extract_text(path)
-    parsed = parse(text)
+    parsed = parse(text, certificate=path.suffix.lower() == ".pdf")
     pick = next((d for d in parsed if rec.drive_serial and (d.get("serial") or "").lower() == rec.drive_serial.lower()), None) \
         or (parsed[0] if parsed else None)
     if pick:
@@ -205,7 +210,7 @@ def import_file(db: Session, stored: Path, *, source: str, system_serial: str | 
     if is_system_report(stored.name):
         return []
     text = extract_text(stored)
-    parsed = parse(text)
+    parsed = parse(text, certificate=stored.suffix.lower() == ".pdf")
     records: list[WipeRecord] = []
     dev = devsvc.find(db, asset_tag, system_serial)
 

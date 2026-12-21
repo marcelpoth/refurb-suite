@@ -115,6 +115,7 @@ def test_pipeline_sequence(client):
     assert r.status_code == 200 and "set plan_stage inventory" in r.text and "refurb_plan=1" in r.text
     # inventory stage: agent uploads, then reports the stage
     inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "PIPE-1"; inv["asset_tag"] = None
+    inv["components"][0]["serial"] = "PIPE1DISK0001"   # its own disk, so the certificate below cannot link elsewhere
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
     r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "inventory", "ok": True,
                                                "note": "next boot armed to Boot0003 UEFI: IP4 Intel(R) Ethernet"}).json()
@@ -126,6 +127,9 @@ def test_pipeline_sequence(client):
     assert "set plan_stage shredos_plan" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
     # a stage reported out of order does not move the plan
     assert client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "burnin", "ok": True}).json()["stage"] == "wipe"
+    # the wipe stage only counts once every disk has a successful certificate: the hook uploads them first
+    client.put("/api/ingest/wipe-file", content=SAMPLE_NWIPE_LOG.replace("S4ELNX0M123456", "PIPE1DISK0001").encode(),
+               headers={"X-Filename": "nwipe_log_pipe1.txt", "X-System-Serial": "PIPE-1"})
     r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "wipe", "ok": True}).json()
     assert r["next"] == "reboot" and r["stage"] == "burnin"
     assert "set plan_stage burnin" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
@@ -202,12 +206,46 @@ def test_wipe_matches_disk_without_serial(client):
     assert disk2["serial"] == "S3U0NX0M999999"
 
 
+def test_wipe_stage_halts_when_nothing_was_wiped(client):
+    """ShredOS found no drive (RAID/VMD), uploaded only an empty log and said ok: the server halts instead of moving on."""
+    import copy
+
+    client.get("/api/boot/start", params={"serial": "NOWIPE-1", "plan": "standard"})
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "NOWIPE-1"; inv["asset_tag"] = None
+    inv["components"][0]["serial"] = "NOWIPEDISK01"
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    assert client.post("/api/plan/advance", json={"serial": "NOWIPE-1", "stage": "inventory", "ok": True}).json()["stage"] == "wipe"
+    r = client.post("/api/plan/advance", json={"serial": "NOWIPE-1", "stage": "wipe", "ok": True}).json()
+    assert r["next"] == "poweroff" and r["state"] == "halted"
+    assert "no successful wipe certificate for MZVLB256HAHQ NOWIPEDISK01" in r["reason"]
+    page = client.get(f"/devices/{tag}").text
+    assert "no successful wipe certificate" in page
+    # next network boot shows the menu again (no stage served) and the disk was never touched by burn-in or Windows
+    assert client.get("/api/boot/next", params={"serial": "NOWIPE-1"}).text.strip() == "#!ipxe\nexit"
+
+
+def test_default_plan_is_unattended(client):
+    """Menu / API without a plan name start the unattended plan: inventory → wipe → burn-in → Windows, no functional test."""
+    r = client.get("/api/boot/start", params={"serial": "DEFPLAN-1"})
+    assert r.status_code == 200 and "set plan_stage inventory" in r.text
+    dev = client.get("/api/devices/by-serial/DEFPLAN-1").json()
+    plan = client.get(f"/api/devices/{dev['asset_tag']}").json()["plan"]
+    assert plan["name"] == "unattended"
+    assert [s["title"] for s in plan["steps"]] == ["Inventory", "Wipe (ShredOS)", "Burn-in", "Windows install"]
+    # the portal's plan selector offers it first, so it is the preselected choice
+    page = client.get(f"/devices/{dev['asset_tag']}").text
+    assert page.index('value="unattended"') < page.index('value="standard"')
+
+
 def test_windows_install_boots_local_until_sealed(client):
     """Setup reboots 2-3 times; each PXE boot in between must go to the local disk, not back into WinPE or the menu."""
     import copy
     assert "set plan_stage inventory" in client.get("/api/boot/start", params={"serial": "WINLOOP1", "plan": "standard_windows"}).text
     inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="WINLOOP1", asset_tag=None)
+    inv["components"][0]["serial"] = "WINLOOPDISK01"
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    client.put("/api/ingest/wipe-file", content=SAMPLE_NWIPE_LOG.replace("S4ELNX0M123456", "WINLOOPDISK01").encode(),
+               headers={"X-Filename": "nwipe_log_winloop.txt", "X-System-Serial": "WINLOOP1"})  # the wipe stage needs a certificate
     for stage in ("inventory", "wipe", "burnin", "functional"):
         client.post("/api/plan/advance", json={"serial": "WINLOOP1", "stage": stage, "ok": True})
     assert "set plan_stage windows" in client.get("/api/boot/next", params={"serial": "WINLOOP1"}).text

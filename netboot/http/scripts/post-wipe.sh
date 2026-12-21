@@ -67,12 +67,21 @@ for f in $files; do
   fi
 done
 rm -f "$B64"
-say "done: $count uploaded, $fail failed"
-ok=1; [ "$fail" -eq 0 ] && [ "$count" -gt 0 ] || ok=0
+# How many drives did nwipe actually erase? Its log ends with one "| Erased |" status line per finished drive. With
+# no drive visible (RAID/VMD mode, missing driver) nwipe exits at once, still leaves a log, and without this check
+# the stage would count as done.
+wiped=0
+for f in /exported/nwipe*.txt /exported/nwipe*.log; do
+  [ -f "$f" ] && wiped=$((wiped + $(grep -c '| Erased |' "$f" 2>/dev/null || echo 0)))
+done
+say "done: $count uploaded, $fail failed, $wiped drive(s) erased"
+ok=1; [ "$fail" -eq 0 ] && [ "$count" -gt 0 ] && [ "$wiped" -gt 0 ] || ok=0
+why="$count uploaded, $fail failed"
+[ "$wiped" -eq 0 ] && why="nwipe erased no drive (found none? RAID/VMD mode) - $why"
 
 # Pipeline: tell the server the wipe stage finished. If more stages follow it answers "reboot".
 if [ "$ok" = 1 ]; then body="{\"serial\":\"$SERIAL\",\"stage\":\"wipe\",\"ok\":true}"
-else body="{\"serial\":\"$SERIAL\",\"stage\":\"wipe\",\"ok\":false,\"reason\":\"$count uploaded, $fail failed\"}"; fi
+else body="{\"serial\":\"$SERIAL\",\"stage\":\"wipe\",\"ok\":false,\"reason\":\"$why\"}"; fi
 resp="$(wget -q -O - --post-data="$body" --header="Content-Type: application/json" \
   ${TOKEN:+--header="X-Agent-Token: $TOKEN"} "$API/api/plan/advance" 2>>"$LOG")"
 say "pipeline: ${resp:-no answer}"

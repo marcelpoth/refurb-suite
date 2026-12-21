@@ -14,18 +14,22 @@ from sqlalchemy.orm import Session
 
 from ..models import Device, utcnow
 
+# First entry = default (portal select, menu, /api/boot/start without ?plan=).
 PLANS: dict[str, list[str]] = {
+    "unattended": ["inventory", "wipe", "burnin", "windows"],
     "standard": ["inventory", "wipe", "burnin", "functional"],
     "standard_windows": ["inventory", "wipe", "burnin", "functional", "windows"],
     "test_only": ["inventory", "burnin", "functional"],
     "wipe_test": ["inventory", "wipe", "burnin"],
 }
 PLAN_TITLES = {
+    "unattended": "Inventory → wipe → burn-in → Windows 11 (nobody needed at the machine)",
     "standard": "Inventory → wipe → burn-in → functional test",
     "standard_windows": "Inventory → wipe → burn-in → functional test → Windows 11",
     "test_only": "Inventory → burn-in → functional test (no wipe)",
     "wipe_test": "Inventory → wipe → burn-in (no human needed)",
 }
+DEFAULT_PLAN = next(iter(PLANS))
 STAGE_TITLES = {"inventory": "Inventory", "wipe": "Wipe (ShredOS)", "burnin": "Burn-in", "functional": "Functional test",
                 "windows": "Windows install"}
 # Which boot.ipxe label runs a stage, and the kernel options the Alpine agent needs to know it is in a plan.
@@ -79,6 +83,16 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
     plan["updated_at"] = utcnow().isoformat(timespec="seconds")
     if note:
         plan["note"] = f"{STAGE_TITLES.get(stage, stage)}: {note}"
+    if ok and stage == "wipe":
+        # The hook only knows that it uploaded files. Whether every disk the inventory saw really has a successful
+        # certificate is decided here, so a ShredOS that found no drive (RAID/VMD mode, missing driver) cannot
+        # move the plan on to burn-in or a Windows install on an unwiped disk.
+        missing = unwiped_disks(db, dev)
+        if missing:
+            ok = False
+            reason = ("no successful wipe certificate for " + ", ".join(missing)
+                      + " (ShredOS did not see or did not finish this drive; check the uploaded nwipe log under Wipes, "
+                        "and set SATA/VMD to AHCI in the firmware if nwipe found no drives)")
     if not ok:
         plan["state"] = "halted"
         plan["halt_reason"] = f"{STAGE_TITLES.get(stage, stage)} failed" + (f": {reason}" if reason else "")
@@ -95,6 +109,16 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
     db.flush()
     nxt = current_stage(dev)
     return {"next": "reboot", "stage": nxt, "state": "active"}
+
+
+def unwiped_disks(db: Session, dev: Device) -> list[str]:
+    """Disks of the device without a successful wipe, as 'model serial' strings. Links loose certificates first."""
+    from . import devices as devsvc  # local import: devices is the lower layer, but keep this module importable alone
+    devsvc.relink_wipes(db, dev, actor="pipeline")
+    db.flush()
+    db.expire(dev, ["components", "wipes"])
+    return [" ".join(x for x in (d.model, d.serial) if x) or f"disk #{d.id}"
+            for d in dev.disks if not any(w.status == "success" for w in d.wipes)]
 
 
 def halt(db: Session, dev: Device, reason: str) -> None:

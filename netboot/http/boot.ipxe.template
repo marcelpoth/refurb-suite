@@ -16,6 +16,7 @@ isset ${plan_stage} && goto ${plan_stage} ||
 :start
 menu Refurb bench  --  ${manufacturer} ${product}  S/N ${serial}  [${mac}]  ${ip}
 item --gap -- Pipeline (automatic: every stage runs after a reboot, no menu needed)
+item plan_unattended Inventory -> wipe -> burn-in -> Windows 11 install (nobody needed at the machine)
 item plan_standard  Inventory -> wipe -> burn-in -> functional test
 item plan_windows   Inventory -> wipe -> burn-in -> functional test -> Windows 11 install
 item plan_wipetest  Inventory -> wipe -> burn-in (nobody needed at the machine)
@@ -59,6 +60,9 @@ imgfree
 kernel ${base}/shredos/shredos ${shredos_common} nwipe_options="--autonuke --nowait --method=zero --verify=last --noblank --nousb --autopoweroff" || goto failed
 boot || goto failed
 
+:plan_unattended
+set plan_name unattended
+goto plan_start
 :plan_standard
 set plan_name standard
 goto plan_start

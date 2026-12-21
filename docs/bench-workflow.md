@@ -21,6 +21,9 @@
 2. **Wipe.** Netboot → *ShredOS AUTONUKE* (or interactive when you want to keep one drive). Certificate uploads itself.
    The device turns `wiped` once every disk the agent later reports has a certificate. If you wipe before inventory, the
    certificate waits as "unmatched" until the inventory arrives and then links automatically by drive serial.
+   The default pipeline (**unattended**: inventory → wipe → burn-in → Windows 11) needs nobody at the machine; queue it
+   on the device page or pick it in the menu, come back to a sealed Windows. Use *standard* when you want the guided
+   functional test (keyboard, screen, ports) and no Windows.
    In a pipeline the stages chain by themselves: before each reboot the agent arms a one-shot UEFI network boot, so the
    machine comes back to PXE even while the disk still holds the previous Windows (the firmware boot order is untouched).
 3. **Inventory + tests.** Netboot → *Inventory + burn-in + functional test* (one entry, about 35 minutes).

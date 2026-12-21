@@ -301,7 +301,7 @@ def boot_next(serial: str = "", db: Session = Depends(get_db)):
 
 
 @agent_router.get("/boot/start", response_class=PlainTextResponse)
-def boot_start(serial: str, plan: str = "standard", db: Session = Depends(get_db)):
+def boot_start(serial: str, plan: str = pipeline.DEFAULT_PLAN, db: Session = Depends(get_db)):
     """Menu entry: start a pipeline for the machine that is booting, creating its device record if needed."""
     serial = serial.strip()
     if not serial:

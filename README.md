@@ -75,6 +75,7 @@ device page in the web app) and leave the machine alone. Stages run in order acr
 
 | Plan | Stages |
 |---|---|
+| **unattended** (default) | inventory → ShredOS wipe → burn-in → Windows 11 install. Nobody needed at the machine; the keyboard-driven functional test is skipped |
 | standard | inventory → ShredOS wipe → burn-in → functional test |
 | standard_windows | … → Windows 11 install (needs an OEM key or a purchased key on the device) |
 | wipe_test | inventory → wipe → burn-in (no human needed at the machine) |
@@ -84,7 +85,9 @@ How it works: the boot menu first asks `GET /api/boot/next?serial=<system serial
 an unfinished plan the answer is a small iPXE snippet that jumps straight to the pending stage; otherwise
 the menu appears as usual. Each stage reports to `POST /api/plan/advance` when it is done and reboots if
 more stages follow, or powers off at the end. A failed stage (bad RAM, failed wipe upload, failed functional
-test) **halts** the plan with the reason shown on the device page, and the machine powers off.
+test) **halts** the plan with the reason shown on the device page, and the machine powers off. The wipe stage
+counts as done only when every disk the inventory saw has a successful certificate on the server: a ShredOS that
+found no drive (RAID/VMD mode) halts the plan instead of handing an unwiped disk to burn-in or Windows.
 
 Boot order: on UEFI machines the network entry only has to *exist* (UEFI network stack / PXE enabled), not be first.
 Before every pipeline reboot the agent arms a one-shot network boot (`efibootmgr -n`, the firmware's BootNext), so a

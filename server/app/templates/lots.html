@@ -2,8 +2,17 @@
 {% block title %}Lots{% endblock %}
 {% block content %}
 <h1>Lots</h1>
+{% if medusa_enabled() %}
+<form method="post" action="/lots/import" class="form">
+  <label>Import purchase from Medusa
+    <input name="reference" placeholder="PO-202612-0001" required autocomplete="off">
+  </label>
+  <button class="primary">Import</button>
+</form>
+<p class="muted">Creates one device per computer on a "Begagnat inköp" order, with model, serial number (when the seller sent one) and the price paid excl. VAT. Run it again after the order changes: only missing devices are added.</p>
+{% endif %}
 <table>
-<tr><th>Lot</th><th>Devices</th><th>Sold</th><th>Bought for</th><th>Priced at</th><th>Labels</th></tr>
+<tr><th>Lot</th><th>Devices</th><th>Sold</th><th>Bought for (excl. VAT)</th><th>Priced at</th><th>Labels</th></tr>
 {% for lot, n, bought, priced, sold in rows %}
 <tr><td><a href="/?lot={{ lot }}">{{ lot }}</a></td><td>{{ n }}</td><td>{{ sold or 0 }}</td><td>{{ '%.0f'|format(bought or 0) }} kr</td><td>{{ '%.0f'|format(priced or 0) }} kr</td><td><a href="/labels?lot={{ lot }}">print</a></td></tr>
 {% else %}<tr><td colspan="6" class="muted">Give devices a lot name to group them here.</td></tr>{% endfor %}

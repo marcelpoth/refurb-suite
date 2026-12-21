@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from urllib.parse import urlencode
 
+import httpx
 import segno
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
@@ -15,7 +17,7 @@ from ..config import settings
 from ..db import get_db
 from ..models import GRADES, STATUSES, WINDOWS_PLANS, Device, Photo, WipeRecord, utcnow
 from ..services import devices as devsvc
-from ..services import grading, medusa, pipeline, report, wipe_import
+from ..services import grading, medusa, pipeline, purchase_import, report, wipe_import
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -312,3 +314,19 @@ def lots(request: Request, db: Session = Depends(get_db)):
         .where(Device.lot.isnot(None)).group_by(Device.lot).order_by(Device.lot)
     ).all()
     return render(request, "lots.html", rows=rows)
+
+
+@router.post("/lots/import")
+def import_lot(db: Session = Depends(get_db), reference: str = Form("")):
+    """Fetch a buyback purchase order from Medusa and book its computers in as a lot."""
+    try:
+        po = medusa.fetch_purchase_order(reference)
+        result = purchase_import.import_purchase_order(db, po, actor="ui")
+    except (medusa.PurchaseOrderNotFound, ValueError, RuntimeError) as e:
+        db.rollback()
+        return RedirectResponse(f"/lots?{urlencode({'flash': str(e)})}", status_code=303)
+    except httpx.HTTPError as e:
+        db.rollback()
+        return RedirectResponse(f"/lots?{urlencode({'flash': f'Medusa could not be reached: {e}'})}", status_code=303)
+    db.commit()
+    return RedirectResponse(f"/?{urlencode({'lot': result.lot, 'flash': result.summary})}", status_code=303)

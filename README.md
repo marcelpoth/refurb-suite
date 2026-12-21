@@ -45,6 +45,12 @@ Full details: [docs/setup.md](docs/setup.md). Running it as a TrueNAS app: [docs
 book in (QR label) → Wipe (ShredOS) → Inventory + Burn-in + Functional (one boot) → grade & price → Install Windows → Ready → Shop draft → Sold
 ```
 
+Computers bought through Yardlo's Medusa admin ("Begagnat inköp" purchase orders) can be booked in in one go:
+**Lots → Import purchase from Medusa** with the order reference (`PO-202612-0001`) creates one device per computer in a
+lot named after the order, with the model text, the price paid (excl. VAT) and the serial numbers the seller sent, so
+the inventory boot finds them by serial. Running it again only adds what is missing. Uses the same
+`REFURB_MEDUSA_URL` / `REFURB_MEDUSA_API_KEY` as the shop draft.
+
 Each step reports into the inventory on its own; statuses move automatically (received → wiped → inventoried → tested → os_installed), and the operator sets ready/listed/sold. A failing test parks the machine in `needs_repair` and blocks the Windows install until someone overrides.
 
 ## Condition report (PDF)

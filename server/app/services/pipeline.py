@@ -44,7 +44,7 @@ def _save(dev: Device, plan: dict | None) -> None:
 def start(db: Session, dev: Device, name: str) -> dict:
     if name not in PLANS:
         raise ValueError(f"unknown plan '{name}'; choose one of {', '.join(PLANS)}")
-    plan = {"name": name, "stages": list(PLANS[name]), "done": [], "state": "active", "halt_reason": None,
+    plan = {"name": name, "stages": list(PLANS[name]), "done": [], "state": "active", "halt_reason": None, "note": None,
             "started_at": utcnow().isoformat(timespec="seconds"), "updated_at": utcnow().isoformat(timespec="seconds")}
     _save(dev, plan)
     db.flush()
@@ -66,8 +66,9 @@ def current_stage(dev: Device) -> str | None:
     return None
 
 
-def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None = None) -> dict:
-    """A stage finished. Returns {"next": "reboot"|"poweroff", "stage": <next stage or None>, "state": ...}."""
+def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None = None, note: str | None = None) -> dict:
+    """A stage finished. Returns {"next": "reboot"|"poweroff", "stage": <next stage or None>, "state": ...}.
+    `note` is free text from the stage (the agent reports how it armed the next network boot); the last one is kept."""
     plan = get(dev)
     if not plan or plan["state"] != "active":
         return {"next": "poweroff", "stage": None, "state": plan["state"] if plan else "none"}
@@ -76,6 +77,8 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
         # A stage we did not ask for (someone ran it by hand): record nothing, keep the plan where it is.
         return {"next": "poweroff", "stage": cur, "state": "active", "note": f"expected stage {cur}, got {stage}"}
     plan["updated_at"] = utcnow().isoformat(timespec="seconds")
+    if note:
+        plan["note"] = f"{STAGE_TITLES.get(stage, stage)}: {note}"
     if not ok:
         plan["state"] = "halted"
         plan["halt_reason"] = f"{STAGE_TITLES.get(stage, stage)} failed" + (f": {reason}" if reason else "")

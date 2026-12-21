@@ -269,6 +269,83 @@ def secure_boot() -> bool | None:
         return None
 
 
+EFIVARS = "/sys/firmware/efi/efivars"
+
+
+def mount_efivars() -> None:
+    if os.path.isdir("/sys/firmware/efi") and not os.path.ismount(EFIVARS):
+        sh(f"mount -t efivarfs efivarfs {EFIVARS} 2>/dev/null", timeout=10)
+
+
+def efi_boot_entries() -> dict:
+    """Parse `efibootmgr -v`: the firmware boot entries, their order and a pending BootNext."""
+    mount_efivars()
+    out = sh("efibootmgr -v 2>&1", timeout=20)
+    entries = []
+    for m in re.finditer(r"^Boot([0-9A-Fa-f]{4})(\*?)\s+(.*)$", out, re.M):
+        name, _, path = m.group(3).partition("\t")
+        entries.append({"num": m.group(1).upper(), "active": m.group(2) == "*", "name": name.strip(), "path": path.strip()})
+    order = re.search(r"^BootOrder:\s*(.*)$", out, re.M)
+    nxt = re.search(r"^BootNext:\s*([0-9A-Fa-f]{4})", out, re.M)
+    return {"entries": entries, "order": [x.strip().upper() for x in order.group(1).split(",") if x.strip()] if order else [],
+            "next": nxt.group(1).upper() if nxt else None, "error": None if entries else (out.strip()[:200] or "no output")}
+
+
+def efi_network_entry(info: dict) -> dict | None:
+    """The firmware entry that network-boots this machine: an IPv4 PXE path first, then any NIC-looking name.
+    "Windows Boot Manager" (HD(...)/File(...)) and USB sticks never score high enough."""
+    def score(e: dict) -> int:
+        s = 0
+        if "IPv4(" in e["path"]:
+            s += 8
+        elif "MAC(" in e["path"] and "IPv6(" not in e["path"]:
+            s += 6
+        if re.search(r"IPv6|IP6", e["name"] + e["path"], re.I):
+            s -= 4
+        if re.search(r"PXE|Network|NIC|LAN|Ethernet|IP4|IPv4", e["name"], re.I):
+            s += 3
+        s += e["active"] + (e["num"] in info["order"])
+        return s
+    best = max(info["entries"], key=score, default=None)
+    return best if best and score(best) >= 3 else None
+
+
+def efi_boot_summary() -> dict | None:
+    """For the inventory: boot order by name and which entry the agent would use for network boot."""
+    if not os.path.isdir("/sys/firmware/efi"):
+        return None
+    info = efi_boot_entries()
+    names = {e["num"]: e["name"] for e in info["entries"]}
+    net = efi_network_entry(info) if info["entries"] else None
+    return {"order": [f"{n} {names.get(n, '?')}" for n in info["order"]],
+            "network_entry": f"{net['num']} {net['name']}" if net else None, "error": info["error"]}
+
+
+def arm_network_boot() -> str:
+    """Make the very next boot go to the network even when the disk still holds a bootable OS (UEFI BootNext, consumed by
+    one boot; the permanent boot order is left alone). Returns one line for the console and the pipeline note."""
+    if not os.path.isdir("/sys/firmware/efi"):
+        return "legacy BIOS boot: cannot arm a one-shot network boot, the firmware boot order must put the network first"
+    info = efi_boot_entries()
+    if not info["entries"]:
+        return f"efibootmgr failed ({info['error']}); the firmware boot order must put the network first"
+    e = efi_network_entry(info)
+    if not e:
+        names = ", ".join(x["name"] for x in info["entries"]) or "none"
+        return f"no network entry among the firmware boot entries ({names}); enable UEFI network boot (PXE/IPv4) in the firmware"
+    sh(f"efibootmgr -n {e['num']} >/dev/null 2>&1", timeout=20)
+    if efi_boot_entries()["next"] == e["num"]:
+        return f"next boot armed to Boot{e['num']} {e['name']}"
+    return f"firmware did not accept BootNext=Boot{e['num']} {e['name']}; the boot order must put the network first"
+
+
+def disarm_network_boot() -> None:
+    """Powering off at the end of a plan: a BootNext left behind would fire at the customer's first power-on."""
+    if os.path.isdir("/sys/firmware/efi"):
+        mount_efivars()
+        sh("efibootmgr -N >/dev/null 2>&1", timeout=20)
+
+
 def tpm2() -> bool | None:
     for d in sorted(glob.glob("/sys/class/tpm/tpm*")):
         major = read(f"{d}/tpm_version_major")
@@ -350,7 +427,7 @@ def collect_inventory() -> dict:
         "cpu": cpu["model"], "ram_total_mb": total_mb, "gpu": gpu(), "screen": display(), "has_tpm2": has_tpm,
         "secure_boot": secure_boot(), "win11_capable": win11, "oem_windows_key": msdm_key(), "battery": bat_info,
         "components": components, "agent_version": VERSION,
-        "raw": {"msdm_checked": True, "uefi": uefi, "family": family, "bios": dmi("bios_version"), "bios_date": dmi("bios_date"),
+        "raw": {"msdm_checked": True, "uefi": uefi, "efi_boot": efi_boot_summary(), "family": family, "bios": dmi("bios_version"), "bios_date": dmi("bios_date"),
                 "webcam": webcam, "bluetooth": bt, "wifi_networks_seen": wifi_scan(), "mac": read("/sys/class/net/eth0/address") or None,
                 "lshw": sh("lshw -json -quiet 2>/dev/null", timeout=120)[:200000]},
     }
@@ -506,13 +583,27 @@ def close_kiosk(proc: subprocess.Popen) -> None:
     sh("rc-service seatd stop; rc-service dbus stop", timeout=20)
 
 
-def plan_advance(stage: str, ok: bool, reason: str | None = None) -> str | None:
+def plan_advance(stage: str, ok: bool, reason: str | None = None, note: str | None = None) -> str | None:
     """Tell the server a pipeline stage finished; returns 'reboot' or 'poweroff' (None outside a pipeline)."""
     if not PLAN:
         return None
-    r = api("POST", "/api/plan/advance", {"serial": dmi("product_serial"), "stage": stage, "ok": ok, "reason": reason}, retries=5) or {}
+    r = api("POST", "/api/plan/advance", {"serial": dmi("product_serial"), "stage": stage, "ok": ok, "reason": reason, "note": note},
+            retries=5) or {}
     say(f"pipeline: {r.get('state', '?')}, next stage {r.get('stage') or '-'}, action {r.get('next', '?')}")
     return r.get("next")
+
+
+def finish_stage(stage: str, ok: bool, reason: str | None = None) -> int:
+    """Report a pipeline stage and reboot into the next one or power off. The network boot is armed *before* asking the
+    server, so the arming result travels with the report and shows on the device page; a reboot that lands on a disk
+    that still holds Windows would otherwise stall the pipeline there."""
+    note = arm_network_boot() if PLAN else None
+    if note:
+        say(note)
+    action = plan_advance(stage, ok, reason, note)
+    if PLAN and action != "reboot":
+        disarm_network_boot()
+    return finish(action)
 
 
 def finish(action: str | None) -> int:
@@ -556,7 +647,7 @@ def main() -> int:
     json.dump(report, open("/tmp/inventory.json", "w"), indent=1, default=str)
 
     if MODE == "inventory":
-        return finish(plan_advance("inventory", True))
+        return finish_stage("inventory", True)
 
     if MODE in ("burnin", "full"):
         r = burnin(report)
@@ -567,13 +658,13 @@ def main() -> int:
             if MODE == "full":
                 say("skipping functional test. Power off in 30 s.")
                 time.sleep(30)
-            return finish(plan_advance("burnin", False, r.get("summary")))
+            return finish_stage("burnin", False, r.get("summary"))
         if MODE == "burnin":
-            return finish(plan_advance("burnin", True))
+            return finish_stage("burnin", True)
 
     if MODE in ("functional", "full"):
         status = kiosk(report, tag)
-        return finish(plan_advance("functional", status == "pass", None if status == "pass" else f"result {status}"))
+        return finish_stage("functional", status == "pass", None if status == "pass" else f"result {status}")
 
     if MODE == "shell":
         say("shell mode: inventory uploaded, use tty1/tty2")

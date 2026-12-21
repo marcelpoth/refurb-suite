@@ -8,6 +8,7 @@ usbutils
 smartmontools
 nvme-cli
 hdparm
+efibootmgr
 util-linux
 lsblk
 stress-ng

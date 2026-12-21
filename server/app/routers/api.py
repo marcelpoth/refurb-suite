@@ -285,6 +285,7 @@ class PlanAdvance(BaseModel):
     stage: str
     ok: bool = True
     reason: str | None = None
+    note: str | None = None   # e.g. how the agent armed the next network boot; shown on the device page
 
 
 @agent_router.get("/boot/next", response_class=PlainTextResponse)
@@ -330,7 +331,7 @@ def plan_advance(body: PlanAdvance, db: Session = Depends(get_db)):
     dev = devsvc.find(db, body.asset_tag, body.serial)
     if not dev:
         raise HTTPException(404, "unknown device")
-    res = pipeline.advance(db, dev, body.stage, body.ok, body.reason)
+    res = pipeline.advance(db, dev, body.stage, body.ok, body.reason, body.note)
     db.commit()
     return res
 

@@ -84,8 +84,14 @@ How it works: the boot menu first asks `GET /api/boot/next?serial=<system serial
 an unfinished plan the answer is a small iPXE snippet that jumps straight to the pending stage; otherwise
 the menu appears as usual. Each stage reports to `POST /api/plan/advance` when it is done and reboots if
 more stages follow, or powers off at the end. A failed stage (bad RAM, failed wipe upload, failed functional
-test) **halts** the plan with the reason shown on the device page, and the machine powers off. The machine
-must have PXE first in its boot order, which it already needs for the menu.
+test) **halts** the plan with the reason shown on the device page, and the machine powers off.
+
+Boot order: on UEFI machines the network entry only has to *exist* (UEFI network stack / PXE enabled), not be first.
+Before every pipeline reboot the agent arms a one-shot network boot (`efibootmgr -n`, the firmware's BootNext), so a
+disk that still holds the previous owner's Windows cannot hijack the reboot between inventory and the wipe. The
+result ("next boot armed to Boot0003 UEFI: IP4 ...") is shown under the pipeline on the device page. The first boot
+of a machine can come from the firmware's one-time boot menu (F12 on Dell). Legacy-BIOS machines still need the
+network first in their boot order.
 
 
 ```sh

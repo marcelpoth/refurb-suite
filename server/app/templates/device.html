@@ -48,7 +48,7 @@
       {% for s in plan.steps %}<span class="stage {{ s.state }}">{{ '✅' if s.state == 'done' else '▶' if s.state == 'current' else '○' }} {{ s.title }}</span>{% if not loop.last %} → {% endif %}{% endfor %}
     </p>
     <p><small>{{ plan.title }} · {{ plan.state }}{% if plan.halt_reason %}: <span class="bad">{{ plan.halt_reason }}</span>{% endif %}
-      · started {{ plan.started_at }}</small></p>
+      · started {{ plan.started_at }}{% if plan.note %} · {{ plan.note }}{% endif %}</small></p>
     {% if plan.state == 'active' %}<p><small>Next network boot of this machine runs <b>{{ plan.steps | selectattr('state', 'equalto', 'current') | map(attribute='title') | first }}</b> without touching the menu.</small></p>{% endif %}
     {% endif %}
     <form method="post" action="/devices/{{ dev.asset_tag }}/plan" class="inline">

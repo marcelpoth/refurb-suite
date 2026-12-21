@@ -21,6 +21,8 @@
 2. **Wipe.** Netboot → *ShredOS AUTONUKE* (or interactive when you want to keep one drive). Certificate uploads itself.
    The device turns `wiped` once every disk the agent later reports has a certificate. If you wipe before inventory, the
    certificate waits as "unmatched" until the inventory arrives and then links automatically by drive serial.
+   In a pipeline the stages chain by themselves: before each reboot the agent arms a one-shot UEFI network boot, so the
+   machine comes back to PXE even while the disk still holds the previous Windows (the firmware boot order is untouched).
 3. **Inventory + tests.** Netboot → *Inventory + burn-in + functional test* (one entry, about 35 minutes).
    * Inventory: 20 s. Creates the device if it did not exist (scan the label afterwards to merge: the agent sets the serial,
      you set the tag by opening the auto-created device and editing it, or boot with the label's tag typed at the iPXE prompt).

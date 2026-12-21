@@ -116,8 +116,12 @@ def test_pipeline_sequence(client):
     # inventory stage: agent uploads, then reports the stage
     inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "PIPE-1"; inv["asset_tag"] = None
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
-    r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "inventory", "ok": True}).json()
+    r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "inventory", "ok": True,
+                                               "note": "next boot armed to Boot0003 UEFI: IP4 Intel(R) Ethernet"}).json()
     assert r == {"next": "reboot", "stage": "wipe", "state": "active"}
+    # the agent's note about the one-shot network boot is kept and shown on the device page
+    assert client.get(f"/api/devices/{tag}").json()["plan"]["note"] == "Inventory: next boot armed to Boot0003 UEFI: IP4 Intel(R) Ethernet"
+    assert "next boot armed to Boot0003" in client.get(f"/devices/{tag}").text
     # next boot goes to ShredOS without the menu
     assert "set plan_stage shredos_plan" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
     # a stage reported out of order does not move the plan

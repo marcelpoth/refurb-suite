@@ -37,6 +37,15 @@ upload() {
     ${TOKEN:+--header="X-Agent-Token: $TOKEN"} "$URL" >>"$LOG" 2>&1
 }
 
+arm_network_boot() {  # UEFI one-shot network boot (BootNext), so the next start cannot land on a disk that still boots
+  [ -d /sys/firmware/efi ] || return 0
+  command -v efibootmgr >/dev/null 2>&1 || { say "no efibootmgr in this image; relying on the wiped disk no longer booting"; return 0; }
+  grep -q efivarfs /proc/mounts || mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+  n="$(efibootmgr -v 2>/dev/null | grep -E '^Boot[0-9A-Fa-f]{4}' | grep -E 'IPv4\(|PXE|Network|NIC|IP4' | grep -viE 'IPv6|IP6' \
+       | head -1 | sed -E 's/^Boot([0-9A-Fa-f]{4}).*/\1/')"
+  if [ -n "$n" ] && efibootmgr -n "$n" >/dev/null 2>&1; then say "next boot armed to Boot$n"; else say "no UEFI network boot entry found"; fi
+}
+
 say "uploading wipe results for system serial '$SERIAL' to $URL"
 mkdir -p /exported
 # Collect first, upload second, move third: scanning /exported after moving files would upload them twice.
@@ -68,6 +77,6 @@ resp="$(wget -q -O - --post-data="$body" --header="Content-Type: application/jso
   ${TOKEN:+--header="X-Agent-Token: $TOKEN"} "$API/api/plan/advance" 2>>"$LOG")"
 say "pipeline: ${resp:-no answer}"
 case "$resp" in
-  *'"next":"reboot"'*|*'"next": "reboot"'*) say "pipeline continues: rebooting"; sync; sleep 2; reboot -f ;;
+  *'"next":"reboot"'*|*'"next": "reboot"'*) say "pipeline continues: rebooting"; arm_network_boot; sync; sleep 2; reboot -f ;;
 esac
 [ "$ok" = 1 ]

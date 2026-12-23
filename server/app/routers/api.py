@@ -199,7 +199,9 @@ def ingest_windows(body: WindowsStatus, db: Session = Depends(get_db)):
         dev.windows_edition = body.edition
     if body.activation:
         dev.windows_activation = body.activation
-    status_map = {"sealed": "pass", "failed": "fail"}
+    # audit_error: the audit script died with an exception; seal_failed: sysprep did not shut the machine down.
+    # Both leave the machine in audit mode and show as failed steps on the device page (status unchanged).
+    status_map = {"sealed": "pass", "failed": "fail", "audit_error": "fail", "seal_failed": "fail"}
     run = TestRun(device_id=dev.id, kind=f"windows_{body.stage}", status=status_map.get(body.stage, "pass"),
                   finished_at=utcnow(), summary=f"Windows stage {body.stage}",
                   results_json=json.dumps(body.details, ensure_ascii=False, default=str))

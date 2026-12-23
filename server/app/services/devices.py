@@ -238,8 +238,12 @@ def apply_inventory(db: Session, report: InventoryReport, actor: str = "agent") 
     dev.hardware_json = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)
     dev.last_seen_at = utcnow()
 
-    if dev.status in ("received", "wiped"):
+    if dev.status == "received":
         set_status(db, dev, "inventoried", note="Inventory received from bench agent", actor=actor)
+    elif dev.status == "wiped" and not all(any(w.status == "success" for w in d.wipes) for d in disks):
+        # Every later pipeline stage uploads an inventory too; 'wiped' survives that unless a disk without a
+        # certificate has appeared (swapped drive).
+        set_status(db, dev, "inventoried", note="Inventory received: a disk without wipe certificate is present", actor=actor)
     grading.refresh_suggestion(dev)
     db.flush()
     return dev, created

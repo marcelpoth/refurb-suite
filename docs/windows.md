@@ -69,6 +69,11 @@ Not legal advice: check the current Microsoft refurbisher terms for Sweden befor
 * A machine that was never booted with the Inventory entry gets a prompt for its asset tag in WinPE.
 * Hostname: `*`, so Windows generates its usual `DESKTOP-XXXXXXX`. The asset tag is not written anywhere on the machine; the audit script finds the record by BIOS serial.
 * The whole install incl. updates takes 25–60 minutes depending on disk and internet; nothing needs attention after pressing the menu entry.
+* **The bench network needs internet access** for Windows Update and activation. Without it the audit script reports
+  `updates_done` with `online: false`, installs nothing and still seals the machine.
+* Every Windows stage on the device page carries the tail of `C:\Refurb\audit.log` under *details*. An exception in the
+  audit script shows as a failed `windows_audit_error` step with the line number; a sysprep that does not shut the
+  machine down shows as `windows_seal_failed` with sysprep's error log. Both leave the machine at the audit-mode desktop.
 * Machines that fail Windows 11 requirements show *not capable* on the device page. Set their plan to `linux` and
   use the Alpine shell entry or a Linux Mint ISO via Ventoy for now; a Linux install menu entry is the natural next addition.
 

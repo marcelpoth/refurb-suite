@@ -243,6 +243,45 @@ def test_no_disk_means_no_wipe(client):
     assert r["state"] == "halted" and "found no disk" in r["reason"] and "AHCI" in r["reason"]
 
 
+def test_audit_failure_stages_and_realistic_seal(client):
+    """The audit script's failure reports show as failed steps without touching the status; a 'sealed' body with the
+    real script's shape (null battery, arrays, log tail, build string) sets os_installed."""
+    import copy
+
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="AUDIT-1", asset_tag=None)
+    inv["components"][0]["serial"] = "AUDITDISK0001"
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    r = client.post("/api/ingest/windows", json={"serial": "AUDIT-1", "stage": "audit_error", "edition": "Microsoft Windows 11 Pro",
+                                                 "details": {"error": "boom", "line": 77, "round": 1, "log": "a\nb"}})
+    assert r.status_code == 200 and r.json()["status"] == "inventoried"
+    r = client.post("/api/ingest/windows", json={"serial": "AUDIT-1", "stage": "seal_failed", "details": {"exit_code": 1, "sysprep_errors": "x", "log": ""}})
+    assert r.status_code == 200 and r.json()["status"] == "inventoried"
+    tests = {t["kind"]: t["status"] for t in client.get(f"/api/devices/{tag}").json()["tests"]}
+    assert tests["windows_audit_error"] == "fail" and tests["windows_seal_failed"] == "fail"
+    sealed = {"asset_tag": tag, "stage": "sealed", "activation": "Licensed", "edition": "Microsoft Windows 11 Pro",
+              "details": {"updates_installed": 3, "rounds": 2, "battery": None, "problem_devices": [], "scrubbed": ["C:\\Windows\\Panther\\unattend.xml"],
+                          "edition": "Microsoft Windows 11 Pro", "build": "26100", "log": "2026-12-23T10:00:00 sealing"}}
+    r = client.post("/api/ingest/windows", json=sealed)
+    assert r.status_code == 200 and r.json()["status"] == "os_installed"
+
+
+def test_wiped_survives_later_inventories(client):
+    """Burn-in and functional stages upload an inventory too; that must not drop 'wiped' back to 'inventoried'."""
+    import copy
+
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="KEEPWIPE-1", asset_tag=None)
+    inv["components"][0]["serial"] = "KEEPWIPEDISK1"
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    client.put("/api/ingest/wipe-file", content=SAMPLE_NWIPE_LOG.replace("S4ELNX0M123456", "KEEPWIPEDISK1").encode(),
+               headers={"X-Filename": "nwipe_log_keep.txt", "X-System-Serial": "KEEPWIPE-1"})
+    assert client.get(f"/api/devices/{tag}").json()["status"] == "wiped"
+    client.post("/api/ingest/inventory", json=inv)   # burn-in stage re-inventories the same machine
+    assert client.get(f"/api/devices/{tag}").json()["status"] == "wiped"
+    inv2 = copy.deepcopy(inv); inv2["components"][0]["serial"] = "SWAPPEDDISK99"   # a different, unwiped disk appears
+    client.post("/api/ingest/inventory", json=inv2)
+    assert client.get(f"/api/devices/{tag}").json()["status"] == "inventoried"
+
+
 def test_default_plan_is_unattended(client):
     """Menu / API without a plan name start the unattended plan: inventory → wipe → burn-in → Windows, no functional test."""
     r = client.get("/api/boot/start", params={"serial": "DEFPLAN-1"})

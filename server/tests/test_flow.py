@@ -121,11 +121,14 @@ def test_pipeline_sequence(client):
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
     r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "inventory", "ok": True,
                                                "note": "next boot armed to Boot0003 UEFI: IP4 Intel(R) Ethernet"}).json()
-    assert r == {"next": "reboot", "stage": "wipe", "state": "active"}
+    assert r == {"next": "reboot", "stage": "hwwipe", "state": "active"}
     # the agent's note about the one-shot network boot is kept and shown on the device page
     assert client.get(f"/api/devices/{tag}").json()["plan"]["note"] == "Inventory: next boot armed to Boot0003 UEFI: IP4 Intel(R) Ethernet"
     assert "next boot armed to Boot0003" in client.get(f"/devices/{tag}").text
-    # next boot goes to ShredOS without the menu
+    # next boot runs the drive's own erase command; here it could not (frozen drive), so ShredOS follows
+    assert "set plan_stage hwwipe" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
+    r = client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "hwwipe", "ok": True, "note": "nvme0n1: frozen, left for ShredOS"}).json()
+    assert r == {"next": "reboot", "stage": "wipe", "state": "active"}
     assert "set plan_stage shredos_plan" in client.get("/api/boot/next", params={"serial": "PIPE-1"}).text
     # a stage reported out of order does not move the plan
     assert client.post("/api/plan/advance", json={"serial": "PIPE-1", "stage": "burnin", "ok": True}).json()["stage"] == "wipe"
@@ -140,7 +143,7 @@ def test_pipeline_sequence(client):
     assert r["next"] == "poweroff" and r["state"] == "halted" and "memory errors" in r["reason"]
     assert client.get("/api/boot/next", params={"serial": "PIPE-1"}).text.strip() == "#!ipxe\nexit"
     plan = client.get(f"/api/devices/{tag}").json()["plan"]
-    assert plan["state"] == "halted" and [s["state"] for s in plan["steps"]] == ["done", "done", "pending", "pending"]
+    assert plan["state"] == "halted" and [s["state"] for s in plan["steps"]] == ["done", "done", "done", "pending", "pending"]
     # queue again from the web app, cancel from the menu
     assert client.post(f"/api/devices/{tag}/plan", params={"plan": "test_only"}).json()["current"] == "inventory"
     assert "cancelled" in client.get("/api/boot/cancel", params={"serial": "PIPE-1"}).text
@@ -216,7 +219,8 @@ def test_wipe_stage_halts_when_nothing_was_wiped(client):
     inv = copy.deepcopy(SAMPLE_INVENTORY); inv["serial"] = "NOWIPE-1"; inv["asset_tag"] = None
     inv["components"][0]["serial"] = "NOWIPEDISK01"
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
-    assert client.post("/api/plan/advance", json={"serial": "NOWIPE-1", "stage": "inventory", "ok": True}).json()["stage"] == "wipe"
+    assert client.post("/api/plan/advance", json={"serial": "NOWIPE-1", "stage": "inventory", "ok": True}).json()["stage"] == "hwwipe"
+    assert client.post("/api/plan/advance", json={"serial": "NOWIPE-1", "stage": "hwwipe", "ok": True}).json()["stage"] == "wipe"
     r = client.post("/api/plan/advance", json={"serial": "NOWIPE-1", "stage": "wipe", "ok": True}).json()
     assert r["next"] == "poweroff" and r["state"] == "halted"
     assert "no successful wipe certificate for MZVLB256HAHQ NOWIPEDISK01" in r["reason"]
@@ -235,6 +239,7 @@ def test_no_disk_means_no_wipe(client):
     inv["components"] = [c for c in inv["components"] if c["kind"] != "disk"]
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
     client.post("/api/plan/advance", json={"serial": "NODISK-1", "stage": "inventory", "ok": True})
+    client.post("/api/plan/advance", json={"serial": "NODISK-1", "stage": "hwwipe", "ok": True})
     # nwipe found nothing: the log has a header, no "Found" line and no status row
     log = "[2026/12/21 19:17:01] notice: nwipe 0.38\n[2026/12/21 19:17:01] notice: Nwipe successfully completed\n"
     client.put("/api/ingest/wipe-file", content=log.encode(), headers={"X-Filename": "nwipe_log_empty.txt", "X-System-Serial": "NODISK-1"})
@@ -289,7 +294,7 @@ def test_default_plan_is_unattended(client):
     dev = client.get("/api/devices/by-serial/DEFPLAN-1").json()
     plan = client.get(f"/api/devices/{dev['asset_tag']}").json()["plan"]
     assert plan["name"] == "unattended"
-    assert [s["title"] for s in plan["steps"]] == ["Inventory", "Wipe (ShredOS)", "Burn-in", "Windows install"]
+    assert [s["title"] for s in plan["steps"]] == ["Inventory", "Fast erase (drive command)", "Wipe (ShredOS)", "Burn-in", "Windows install"]
     # the portal's plan selector offers it first, so it is the preselected choice
     page = client.get(f"/devices/{dev['asset_tag']}").text
     assert page.index('value="unattended"') < page.index('value="standard"')
@@ -304,7 +309,7 @@ def test_windows_install_boots_local_until_sealed(client):
     tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
     client.put("/api/ingest/wipe-file", content=SAMPLE_NWIPE_LOG.replace("S4ELNX0M123456", "WINLOOPDISK01").encode(),
                headers={"X-Filename": "nwipe_log_winloop.txt", "X-System-Serial": "WINLOOP1"})  # the wipe stage needs a certificate
-    for stage in ("inventory", "wipe", "burnin", "functional"):
+    for stage in ("inventory", "hwwipe", "wipe", "burnin", "functional"):
         client.post("/api/plan/advance", json={"serial": "WINLOOP1", "stage": stage, "ok": True})
     assert "set plan_stage windows" in client.get("/api/boot/next", params={"serial": "WINLOOP1"}).text
     client.post("/api/ingest/windows", json={"serial": "WINLOOP1", "stage": "winpe_start", "details": {}})
@@ -325,3 +330,98 @@ def test_windows_install_boots_local_until_sealed(client):
     assert "set plan_stage local" in client.get("/api/boot/next", params={"serial": "WINLOOP2"}).text
     client.post("/api/ingest/windows", json={"serial": "WINLOOP2", "stage": "failed", "details": {"error": "setup.exe exit 1"}})
     assert client.get("/api/boot/next", params={"serial": "WINLOOP2"}).text.strip() == "#!ipxe\nexit"
+
+
+def test_hardware_wipe_certifies_and_skips_shredos(client):
+    """The agent erased the drive with NVMe Sanitize: a certificate is stored, the device is wiped, and the ShredOS
+    overwrite stage is marked done without running."""
+    import copy
+    from pathlib import Path
+
+    client.get("/api/boot/start", params={"serial": "HW-1", "plan": "standard"})
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="HW-1", asset_tag=None)
+    inv["components"][0]["serial"] = "HWDISK0001"
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    assert client.post("/api/plan/advance", json={"serial": "HW-1", "stage": "inventory", "ok": True}).json()["stage"] == "hwwipe"
+    r = client.post("/api/ingest/wipe", json={
+        "serial": "HW-1", "drive_serial": "HWDISK0001", "drive_model": "MZVLB256HAHQ", "drive_size": 256060514304,
+        "device_node": "/dev/nvme0n1", "method": "NVMe Sanitize (block erase)", "verify": "sampled 66/66 blocks zero",
+        "status": "success", "started_at": "2026-12-23T10:00:00", "finished_at": "2026-12-23T10:03:12",
+        "log": "sanitize started\nSanitize Status: 0x101 completed"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "success" and body["device_status"] == "wiped" and body["component_id"]
+    dev = client.get(f"/api/devices/{tag}").json()
+    w = dev["wipes"][0]
+    assert w["method"] == "NVMe Sanitize (block erase)" and w["source"] == "agent" and w["drive_serial"] == "HWDISK0001"
+    cert = client.get(f"/certificates/{w['id']}")
+    assert cert.status_code == 200 and b"Result: ERASED" in cert.content and b"HWDISK0001" in cert.content
+    # the stage reports done: the overwrite is skipped and burn-in is next
+    r = client.post("/api/plan/advance", json={"serial": "HW-1", "stage": "hwwipe", "ok": True, "note": "nvme0n1 erased in 3 min"}).json()
+    assert r == {"next": "reboot", "stage": "burnin", "state": "active"}
+    plan = client.get(f"/api/devices/{tag}").json()["plan"]
+    assert "wipe" in plan["done"] and "skipped" in plan["note"]
+    assert "set plan_stage burnin" in client.get("/api/boot/next", params={"serial": "HW-1"}).text
+    # a failed hardware erase does not certify anything
+    r = client.post("/api/ingest/wipe", json={"serial": "HW-1", "drive_serial": "HWDISK0001", "method": "ATA Secure Erase",
+                                              "status": "failed", "reason": "drive frozen"}).json()
+    assert r["status"] == "failed"
+    # the PDF report names the NIST level next to the method
+    import io
+    from pypdf import PdfReader
+    text = "".join(pg.extract_text() for pg in PdfReader(io.BytesIO(client.get(f"/devices/{tag}/report.pdf?lang=en").content)).pages)
+    assert "NIST Purge" in text and "Emissions avoided" in text
+
+
+def test_public_report_page(client):
+    """The QR label opens /r/<token>: a customer-facing page with verdict, wipe proof and specs, no portal links."""
+    import copy
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="PUB-1", asset_tag=None)
+    inv["components"][0]["serial"] = "PUBDISK0001"
+    tag = client.post("/api/ingest/inventory", json=inv).json()["asset_tag"]
+    dev = client.get(f"/api/devices/{tag}").json()
+    url = dev["report_url"]
+    assert "/r/" in url and len(url.rsplit("/", 1)[1]) >= 8
+    token = url.rsplit("/", 1)[1]
+    # only the inventory so far: battery and drive health come from it, memory and processor are listed as not tested
+    page = client.get(f"/r/{token}?lang=en").text
+    assert "Device health record" in page and "EliteBook 840 G6" in page
+    assert "These were not checked" in page and page.count("Not tested") >= 2
+    assert "Erased and verified" not in page
+    assert "/devices/" not in page   # no way into the portal from the public page
+    # wipe + tests + Windows
+    client.post("/api/ingest/wipe", json={"serial": "PUB-1", "drive_serial": "PUBDISK0001", "drive_model": "MZVLB256HAHQ",
+                                          "method": "ATA Secure Erase (enhanced)", "verify": "sampled 66/66 blocks zero", "status": "success"})
+    client.post("/api/ingest/test", json={"serial": "PUB-1", "kind": "burnin", "status": "pass", "summary": "30 min",
+                                          "results": {"minutes": 30, "peak_temp_c": 78, "throttle_pct": 3, "problems": [],
+                                                      "disk": {"nvme0n1": {"read_MBps": 1800, "write_MBps": 0, "errors": 0}}}})
+    client.post("/api/ingest/test", json={"serial": "PUB-1", "kind": "functional", "status": "pass",
+                                          "results": {"screen": {"result": "pass"}, "keyboard": {"result": "pass", "note": "all keys"}}})
+    client.post("/api/ingest/windows", json={"serial": "PUB-1", "stage": "sealed", "edition": "Pro", "activation": "Licensed", "details": {}})
+    page = client.get(f"/r/{token}?lang=en").text
+    assert "Healthy, with 1 thing to watch" in page      # battery 82 % is under the 85 % pass threshold
+    assert "Purge" in page and "Erased and verified" in page and "PUBDISK0001" in page
+    assert "kg CO2e" in page and "Windows 11 Pro" in page and "1800 MB/s" in page
+    sv = client.get(f"/r/{token}").text
+    assert "Maskinrapport" in sv and "Raderad och verifierad" in sv
+    # certificate download is limited to this device's successful wipes
+    wid = client.get(f"/api/devices/{tag}").json()["wipes"][0]["id"]
+    assert client.get(f"/r/{token}/certificate/{wid}").status_code == 200
+    other = client.get("/api/devices").json()
+    foreign = next(d for d in other if d["asset_tag"] != tag)
+    assert client.get(f"/r/{foreign['report_url'].rsplit('/', 1)[1]}/certificate/{wid}").status_code == 404
+    assert client.get("/r/doesnotexist1").status_code == 404
+    assert client.get(f"/r/{token}/report.pdf").status_code == 404     # no PDF generated in the portal yet
+    client.get(f"/devices/{tag}/report.pdf")
+    assert client.get(f"/r/{token}/report.pdf").status_code == 200
+    # the technician's scanner resolves the same URL to the device page; the label carries it
+    r = client.get("/go", params={"tag": url}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/devices/{tag}"
+    assert token in client.get(f"/devices/{tag}/label").text
+    assert url in client.get(f"/devices/{tag}").text
+
+
+def test_impact_estimate():
+    from app.services import impact
+    e = impact.estimate("laptop")
+    assert e["saved_kg"] == 310 and e["new_kg"] == 331 and e["tree_years"] == 15 and e["car_km"] == 1820

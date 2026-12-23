@@ -17,7 +17,8 @@ from ..config import settings
 from ..db import get_db
 from ..models import GRADES, STATUSES, WINDOWS_PLANS, Device, Photo, WipeRecord, utcnow
 from ..services import devices as devsvc
-from ..services import grading, medusa, pipeline, purchase_import, report, wipe_import
+from ..public_text import TEXT as PUBLIC_TEXT
+from ..services import grading, impact, medusa, pipeline, purchase_import, report, verdict, wipe_import
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -73,7 +74,13 @@ def scan(request: Request):
 
 @router.get("/go")
 def go(tag: str, db: Session = Depends(get_db)):
-    """Target of the QR code and the scanner: resolve whatever was scanned to a device page."""
+    """Target of the QR code and the scanner: resolve whatever was scanned to a device page.
+    Labels carry the public report URL (/r/<token>); older labels carry /go?tag=; typing a bare tag works too."""
+    m = re.search(r"/r/([A-Za-z0-9_-]{8,32})", tag)
+    if m:
+        dev = devsvc.get_by_token(db, m.group(1))
+        if dev:
+            return RedirectResponse(f"/devices/{dev.asset_tag}", status_code=303)
     m = re.search(r"tag=([A-Za-z0-9-]+)", tag)
     tag = m.group(1) if m else tag
     dev = devsvc.get_by_tag(db, tag)
@@ -114,8 +121,11 @@ def device_page(tag: str, request: Request, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(dev)
     reasons = grading.refresh_suggestion(dev)
+    if not dev.report_token:
+        devsvc.ensure_token(db, dev)
+        db.commit()
     return render(request, "device.html", dev=dev, grade_reasons=reasons, plan=pipeline.summary(dev),
-                  qr=qr_svg(f"{settings.base_url}/go?tag={dev.asset_tag}", scale=3))
+                  qr=qr_svg(dev.report_url, scale=3), impact=impact.estimate(dev.chassis))
 
 
 @router.post("/devices/{tag}/plan")
@@ -215,7 +225,16 @@ def device_report(tag: str, db: Session = Depends(get_db), lang: str | None = No
 @router.get("/devices/{tag}/label", response_class=HTMLResponse)
 def label(tag: str, request: Request, db: Session = Depends(get_db)):
     dev = _dev_or_404(db, tag)
-    return render(request, "labels.html", items=[(dev, qr_svg(f"{settings.base_url}/go?tag={dev.asset_tag}", 4))])
+    return render(request, "labels.html", items=[(dev, qr_svg(_label_url(db, dev), 4))])
+
+
+def _label_url(db: Session, dev: Device) -> str:
+    """What the label's QR code opens: the public report. A phone camera shows the customer the report; the portal's
+    scanner (/scan -> /go) recognises the same URL and opens the device page for the technician."""
+    if not dev.report_token:
+        devsvc.ensure_token(db, dev)
+        db.commit()
+    return dev.report_url
 
 
 @router.get("/labels", response_class=HTMLResponse)
@@ -228,8 +247,43 @@ def labels(request: Request, db: Session = Depends(get_db), tags: str = "", lot:
                 devs.append(d)
     elif lot:
         devs = list(db.scalars(select(Device).where(Device.lot == lot).order_by(Device.asset_tag)))
-    return render(request, "labels.html",
-                  items=[(d, qr_svg(f"{settings.base_url}/go?tag={d.asset_tag}", 4)) for d in devs])
+    return render(request, "labels.html", items=[(d, qr_svg(_label_url(db, d), 4)) for d in devs])
+
+
+# ---------------------------------------------------------------- public report (behind the QR label, no login)
+def _public_dev(db: Session, token: str) -> Device:
+    dev = devsvc.get_by_token(db, token)
+    if not dev:
+        raise HTTPException(404, "No report at this address")
+    return dev
+
+
+@router.get("/r/{token}", response_class=HTMLResponse)
+def public_report(token: str, request: Request, db: Session = Depends(get_db), lang: str | None = None):
+    dev = _public_dev(db, token)
+    t = PUBLIC_TEXT.get(lang or settings.report_language, PUBLIC_TEXT["sv"])
+    return render(request, "public_report.html", dev=dev, t=t, s=verdict.summary(dev), impact=impact.estimate(dev.chassis),
+                  pdf=verdict.latest_report_pdf(dev), now=utcnow())
+
+
+@router.get("/r/{token}/report.pdf")
+def public_report_pdf(token: str, db: Session = Depends(get_db)):
+    """The newest condition report that was generated in the portal. Nothing is generated on a public request."""
+    dev = _public_dev(db, token)
+    p = verdict.latest_report_pdf(dev)
+    if not p:
+        raise HTTPException(404, "No PDF report has been issued for this machine yet")
+    return FileResponse(p, media_type="application/pdf", filename=p.name)
+
+
+@router.get("/r/{token}/certificate/{wipe_id}")
+def public_certificate(token: str, wipe_id: int, db: Session = Depends(get_db)):
+    dev = _public_dev(db, token)
+    w = db.get(WipeRecord, wipe_id)
+    if not w or w.device_id != dev.id or w.status != "success" or not (w.pdf_path or w.log_path):
+        raise HTTPException(404)
+    p = Path(w.pdf_path or w.log_path)
+    return FileResponse(p, filename=p.name)
 
 
 @router.get("/certificates/{wipe_id}")

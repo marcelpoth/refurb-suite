@@ -45,11 +45,23 @@ local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the cloc
     `server/app/templates/labels.html` for your stock.
 13. **Phone certificate.** Install `netboot/nginx/certs/refurb.crt` on the Android phone so camera scanning works without warnings.
 14. **Backups** of the `pgdata` volume and `data/` (see `docs/setup.md`).
+15. **Public report for customers.** The label QR opens `/r/<token>`. To let a buyer's phone reach it, publish the
+    portal's `/r/` and `/static/` paths only (reverse proxy, for example `report.yardlo.se` → `10.100.1.215:8000`, with
+    `location /r/` and `location /static/` and nothing else: the portal has no login). Then set `PUBLIC_BASE_URL` in
+    `.env` (TrueNAS: re-render the YAML) and reprint labels; old labels still open the device page on the bench.
+16. **USB stick** for machines that will not PXE boot: `netboot/usb/Make-UsbStick.ps1 -Drive E: -ServerIp 10.100.1.215`.
+17. **Fast erase on real drives.** The first time a plan runs after this change, check the device page after the
+    *Fast erase* stage: its note lists each drive and what happened (`nvme0n1: NVMe Sanitize (block erase) in 3 min,
+    sampled 66/66 blocks zero` or `sda: drive security is frozen by the firmware (left for ShredOS)`), and the
+    certificate under Wipes holds the tool output. An interrupted ATA secure erase can leave the drive locked with
+    password `refurb`: `hdparm --user-master u --security-disable refurb /dev/sdX` from the Alpine shell clears it.
 
 ## Known limits to be aware of
 
-* ShredOS/nwipe does not do NVMe secure erase; it overwrites. That is still a valid sanitisation for resale, but the
-  certificate says "zero fill", not "crypto erase". nwipe's roadmap has SSD support.
+* ShredOS/nwipe does not do NVMe secure erase; it overwrites. The *Fast erase* stage (agent) covers that with NVMe
+  Sanitize / Format and ATA Secure Erase; ShredOS remains the fallback for drives the command cannot handle. SATA
+  drives are usually *frozen* by the firmware at boot, so on SATA machines expect the ShredOS overwrite unless you
+  set `refurb_unfreeze=1` (suspend/resume trick) and your machines come back from suspend reliably.
 * Windows 11 CPU capability detection in the agent is a heuristic (Intel ≥ 8th gen, AMD Ryzen ≥ 2000). Check odd CPUs by hand.
 * Camera, microphone and the keyboard test in the functional kiosk rely on Chromium flags set by the agent; they will not
   work if you open the test page from a different browser over plain HTTP. Over HTTPS from the phone they do.

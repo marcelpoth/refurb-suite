@@ -1,9 +1,9 @@
 # Refurb Suite
 
 Everything a small used-computer refurbisher needs on one LAN server: a netboot menu for the bench,
-automatic data-wipe certificates, hardware inventory that the machines upload themselves, burn-in and
-guided functional tests, unattended Windows 11 installs, grading, QR labels, and a one-click draft
-product in the Medusa webshop.
+automatic data-wipe certificates (drive secure erase first, overwrite as fallback), hardware inventory that the
+machines upload themselves, burn-in and guided functional tests, unattended Windows 11 installs, grading, QR labels
+that open a public test report for the buyer, and a one-click draft product in the Medusa webshop.
 
 ```
                     ┌──────────────────────── bench LAN ─────────────────────────┐
@@ -68,6 +68,46 @@ Each report gets an ID (`<tag>-<date>-<time>`), is stored under `data/reports/`,
 device history, so a copy handed over later can be checked against the original. Language: `REPORT_LANGUAGE=sv|en`
 in `.env`, or `?lang=en` on the URL for a single report.
 
+## Public report behind the QR label
+
+Every device has a public page, `/r/<token>` (token = 12 random characters stored on the device), that the label's QR
+code opens: the verdict in one line, every check with pass / watch / fail, what was *not* tested, the data-wipe record
+per drive with method and NIST SP 800-88 level, the specifications as the machine reports them, the emissions avoided by
+reuse, a link to the latest PDF condition report and to each wipe certificate. Swedish by default, `?lang=en` for
+English, `REPORT_LANGUAGE` sets the default. Nothing on the page links into the portal.
+
+The portal's own scanner recognises the same URL and opens the device page, so one label serves the technician and the
+buyer. Set `PUBLIC_BASE_URL` to the address customers can reach (for example `https://report.yardlo.se`) and expose only
+`/r/` and `/static/` through your reverse proxy: the rest of the portal has no login. The link is also put in the Medusa
+product description and on the PDF report.
+
+Emissions: the page shows "~310 kg CO2e avoided" with car-kilometre and tree equivalents. The figures come from the
+Cranfield University study of remanufactured laptops (331 kg to make a new laptop, 21 kg to refurbish one) and are
+marked as a study average, not a measurement; `CO2E_NEW_DEVICE_KG` / `CO2E_REFURBISHED_DEVICE_KG` override them.
+
+## Fast erase (NVMe Sanitize, ATA Secure Erase)
+
+Every plan with a wipe now runs **Fast erase** before ShredOS: the Alpine agent asks each internal drive to erase itself
+with its own command, NVMe Sanitize (block erase, else crypto erase), NVMe Format with secure-erase settings, or ATA
+Secure Erase (enhanced when offered). That takes minutes instead of hours and is NIST SP 800-88 "Purge" rather than the
+"Clear" of an overwrite. Afterwards the agent reads 64 sampled blocks across the drive (plus first and last) and only
+records success when all are zero, or, after a crypto erase, when every sampled block that held data has changed. One
+record per drive is posted to `POST /api/ingest/wipe`, stored as a text certificate under `data/certificates/` and linked to
+the disk like a ShredOS certificate.
+
+When every disk has a certificate after this stage, the ShredOS stage is marked done and skipped. A drive the command
+could not handle (SATA security *frozen* by the firmware, which most Dell/HP BIOSes do at boot; unsupported; command
+failed; verification failed) is left for ShredOS, which overwrites it as before. `refurb_unfreeze=1` on the Alpine
+kernel line lets the agent try a 10 s suspend-to-RAM to unfreeze SATA drives; off by default because an unattended
+machine that does not come back from suspend stalls the pipeline. The *Fast erase* entry on the menu runs the same thing
+for one machine without a plan.
+
+## USB boot stick
+
+For machines that cannot PXE boot, `netboot/usb/` makes a two-file UEFI stick (iPXE plus an `autoexec.ipxe` that chains
+to the server's menu). Everything still loads from the server; the stick only replaces the firmware's network boot step.
+`Make-UsbStick.ps1 -Drive E: -ServerIp 10.100.1.215` on Windows, `make-usb.sh /media/usb 10.100.1.215` on Linux.
+
 ## Pipeline (automatic stage sequence)
 
 Instead of booting the machine once per task, pick a **Pipeline** entry in the menu (or queue one on the
@@ -75,10 +115,10 @@ device page in the web app) and leave the machine alone. Stages run in order acr
 
 | Plan | Stages |
 |---|---|
-| **unattended** (default) | inventory → ShredOS wipe → burn-in → Windows 11 install. Nobody needed at the machine; the keyboard-driven functional test is skipped |
-| standard | inventory → ShredOS wipe → burn-in → functional test |
+| **unattended** (default) | inventory → fast erase → ShredOS wipe (skipped when fast erase certified every disk) → burn-in → Windows 11 install. Nobody needed at the machine; the keyboard-driven functional test is skipped |
+| standard | inventory → fast erase → ShredOS wipe → burn-in → functional test |
 | standard_windows | … → Windows 11 install (needs an OEM key or a purchased key on the device) |
-| wipe_test | inventory → wipe → burn-in (no human needed at the machine) |
+| wipe_test | inventory → fast erase → ShredOS wipe → burn-in (no human needed at the machine) |
 | test_only | inventory → burn-in → functional test |
 
 How it works: the boot menu first asks `GET /api/boot/next?serial=<system serial>`. While the machine has

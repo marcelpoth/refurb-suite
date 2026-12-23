@@ -14,7 +14,10 @@ class Settings(BaseSettings):
     # Identity shown on labels, certificates and in Windows "Settings > About"
     company_name: str = "Yardlo AB"
     support_url: str = "https://yardlo.se"
-    base_url: str = "http://refurb.lan:8000"  # used inside QR codes
+    base_url: str = "http://refurb.lan:8000"  # the portal on the bench LAN
+    # Where a customer's phone reaches the public report page (/r/<token>) that the label's QR code opens. Leave empty
+    # to use base_url (LAN only). Expose ONLY /r/ and /static/ through your reverse proxy: the portal has no login.
+    public_base_url: str = ""
     asset_prefix: str = "YL"
     # Printed on ShredOS wipe certificates ("Organisation Performing The Disk Erasure"); customer block stays empty unless set
     company_address: str = ""
@@ -29,6 +32,12 @@ class Settings(BaseSettings):
     report_language: str = "sv"      # condition report PDF: sv or en
     timezone: str = "Europe/Stockholm"
     posix_tz: str = "CET-1CEST,M3.5.0,M10.5.0/3"
+
+    # Emissions avoided by reuse, shown on the public report: kg CO2e to make a new device and to refurbish one.
+    # Defaults are the Cranfield University study average for laptops; put a manufacturer's product carbon footprint here if you have one.
+    co2e_new_device_kg: int = 331
+    co2e_refurbished_device_kg: int = 21
+    co2e_source: str = "Cranfield University study of remanufactured laptops (average, not measured on this device)"
 
     # Shared secret the bench agents send as X-Agent-Token. Empty = no check (trusted LAN only).
     agent_token: str = ""
@@ -52,6 +61,10 @@ class Settings(BaseSettings):
 
     # How often the incoming folder (FTP / USB drop) is scanned, in seconds. 0 disables.
     incoming_scan_interval: int = 30
+
+    @property
+    def report_base_url(self) -> str:
+        return (self.public_base_url or self.base_url).rstrip("/")
 
     @property
     def incoming_dir(self) -> Path:

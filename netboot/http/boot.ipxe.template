@@ -14,15 +14,16 @@ chain --autofree ${api}/api/boot/next?serial=${serial:uristring} ||
 isset ${plan_stage} && goto ${plan_stage} ||
 
 :start
-# Keep this menu at 20 lines or fewer (items + gaps). iPXE shows LINES-5 = 20 rows on an 80x25 console and scrolls in
+# Keep this menu at 20 lines or fewer (items + gaps; it is 17 now). iPXE shows LINES-5 = 20 rows on an 80x25 console and scrolls in
 # whole pages, so if the default item ("local") lands on line 21 only the last page is visible: three entries and "...".
 menu Refurb bench  --  ${manufacturer} ${product}  S/N ${serial}  [${mac}]  ${ip}
 item --gap -- Pipeline (automatic: every stage runs after a reboot, nobody needed)
-item plan_unattended Inventory -> wipe -> burn-in -> Windows 11 install   (default plan)
-item plan_standard  Inventory -> wipe -> burn-in -> functional test
-item plan_windows   Inventory -> wipe -> burn-in -> functional test -> Windows 11
-item plan_wipetest  Inventory -> wipe -> burn-in
+item plan_unattended Inventory -> erase -> burn-in -> Windows 11 install   (default plan)
+item plan_standard  Inventory -> erase -> burn-in -> functional test
+item plan_windows   Inventory -> erase -> burn-in -> functional test -> Windows 11
+item plan_wipetest  Inventory -> erase -> burn-in
 item --gap -- Single steps
+item hwwipe         Fast erase: NVMe Sanitize / ATA Secure Erase on EVERY drive, upload record, power off
 item shredos_auto   ShredOS AUTONUKE: zero-fill EVERY drive, upload certificate, power off
 item inventory      Inventory: collect specs, upload to server, power off
 item burnin         Inventory + 30 min burn-in (CPU, RAM, disk, temps), power off
@@ -93,6 +94,10 @@ goto start
 
 :inventory
 set mode inventory
+goto alpine
+:hwwipe
+iseq ${plan_stage} hwwipe || prompt --key y --timeout 10000 This erases every drive in this machine. Press Y within 10 s to continue... || goto start
+set mode hwwipe
 goto alpine
 :burnin
 set mode burnin

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -53,6 +54,25 @@ def get_by_tag(db: Session, tag: str) -> Device | None:
     return db.scalar(select(Device).where(Device.asset_tag == normalise_tag(tag)))
 
 
+def new_token() -> str:
+    """12 URL-safe characters (about 70 bits): unguessable, short enough for a label QR."""
+    return secrets.token_urlsafe(9)
+
+
+def ensure_token(db: Session, dev: Device) -> str:
+    """Devices created before the public report existed get their token on first use."""
+    if not dev.report_token:
+        dev.report_token = new_token()
+        db.flush()
+    return dev.report_token
+
+
+def get_by_token(db: Session, token: str | None) -> Device | None:
+    if not token or not re.fullmatch(r"[A-Za-z0-9_-]{8,32}", token):
+        return None
+    return db.scalar(select(Device).where(Device.report_token == token))
+
+
 def get_by_serial(db: Session, serial: str | None) -> Device | None:
     serial = clean_serial(serial)
     if not serial:
@@ -68,7 +88,8 @@ def find(db: Session, asset_tag: str | None = None, serial: str | None = None) -
 def create(db: Session, *, asset_tag: str | None = None, actor: str | None = None, **fields) -> Device:
     tag = normalise_tag(asset_tag) if asset_tag else next_asset_tag(db)
     fields["serial"] = clean_serial(fields.get("serial"))
-    dev = Device(asset_tag=tag, status="received", **{k: v for k, v in fields.items() if v is not None})
+    dev = Device(asset_tag=tag, status="received", report_token=new_token(),
+                 **{k: v for k, v in fields.items() if v is not None})
     db.add(dev)
     db.flush()
     db.add(StatusEvent(device_id=dev.id, from_status=None, to_status="received", actor=actor, note="Created"))

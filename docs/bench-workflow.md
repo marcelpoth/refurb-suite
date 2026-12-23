@@ -21,7 +21,9 @@
 2. **Wipe.** Netboot → *ShredOS AUTONUKE* (or interactive when you want to keep one drive). Certificate uploads itself.
    The device turns `wiped` once every disk the agent later reports has a certificate. If you wipe before inventory, the
    certificate waits as "unmatched" until the inventory arrives and then links automatically by drive serial.
-   The default pipeline (**unattended**: inventory → wipe → burn-in → Windows 11) needs nobody at the machine; queue it
+   Every plan runs *Fast erase* first (NVMe Sanitize / ATA Secure Erase through the drive itself, minutes, NIST
+   "Purge") and only falls back to the ShredOS overwrite for drives that refused (frozen SATA security, unsupported).
+   The default pipeline (**unattended**: inventory → erase → burn-in → Windows 11) needs nobody at the machine; queue it
    on the device page or pick it in the menu, come back to a sealed Windows. Use *standard* when you want the guided
    functional test (keyboard, screen, ports) and no Windows.
    In a pipeline the stages chain by themselves: before each reboot the agent arms a one-shot UEFI network boot, so the
@@ -42,13 +44,15 @@
    grade, sale price, take photos with the phone (camera button on the page).
 5. **Install.** Netboot → *Install Windows 11*. Walk away. Or `linux` plan: install by hand for now.
 6. **Ready → shop draft.** *Create shop draft* makes a Medusa draft product with title, Swedish description, specs, grade
-   text, SKU = asset tag and the sale price. Add photos and publish in Medusa admin.
+   text, the public report link, the CO2e line, SKU = asset tag and the sale price. Add photos and publish in Medusa admin.
+   The buyer scans the label on arrival and sees the same report: verdict, every check, the wipe record, the specs.
 7. **Sold.** Set status sold (a Medusa order webhook can do this later; the SKU is the asset tag).
 
 ## Scanning
 
-The phone's **Scan** page reads the QR label and opens the device. The label QR encodes `BASE_URL/go?tag=YL-00042`, so
-any phone camera app also works. Typing `42` into any tag field is accepted too.
+The phone's **Scan** page reads the QR label and opens the device. The label QR encodes the device's public report
+URL (`PUBLIC_BASE_URL/r/<token>`): the portal's scanner turns it into the device page, a customer's camera app opens
+the report. Older labels with `BASE_URL/go?tag=YL-00042` keep working. Typing `42` into any tag field is accepted too.
 
 ## Lots and margin
 

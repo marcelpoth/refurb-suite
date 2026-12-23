@@ -60,6 +60,23 @@ class TestReport(BaseModel):
     results: dict[str, Any] = Field(default_factory=dict)
 
 
+class WipeReport(BaseModel):
+    """One drive erased by the Alpine agent with the drive's own command (NVMe Sanitize/Format, ATA Secure Erase)."""
+    serial: str | None = None          # system serial
+    asset_tag: str | None = None
+    drive_serial: str | None = None
+    drive_model: str | None = None
+    drive_size: int | None = None
+    device_node: str | None = None     # /dev/nvme0n1
+    method: str                        # "NVMe Sanitize (block erase)", "ATA Secure Erase (enhanced)", ...
+    verify: str | None = None          # "sampled 66/66 zero", "sampled 66/66 changed (crypto erase)"
+    status: str                        # success | failed | skipped
+    reason: str | None = None          # why skipped/failed: "frozen", "not supported", ...
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    log: str | None = None             # tool output, becomes the stored certificate text
+
+
 class WindowsStatus(BaseModel):
     serial: str | None = None
     asset_tag: str | None = None

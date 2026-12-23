@@ -47,6 +47,7 @@ class Device(Base, JsonMixin):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_tag: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    report_token: Mapped[str | None] = mapped_column(String(32), unique=True, index=True)  # public report URL /r/<token>
     serial: Mapped[str | None] = mapped_column(String(128), index=True)
     manufacturer: Mapped[str | None] = mapped_column(String(128))
     model: Mapped[str | None] = mapped_column(String(128))          # marketing name, e.g. "Latitude 7400"
@@ -103,6 +104,11 @@ class Device(Base, JsonMixin):
     @property
     def disks(self) -> list[Component]:
         return [c for c in self.components if c.kind == "disk"]
+
+    @property
+    def report_url(self) -> str | None:
+        from .config import settings
+        return f"{settings.report_base_url}/r/{self.report_token}" if self.report_token else None
 
     @property
     def title(self) -> str:

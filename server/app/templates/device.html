@@ -8,6 +8,8 @@
   </div>
   <a class="qr" href="/devices/{{ dev.asset_tag }}/label" title="Print label">{{ qr|safe }}</a>
 </div>
+<p class="sub">Public report (what the label's QR opens): <a href="/r/{{ dev.report_token }}" target="_blank">{{ dev.report_url }}</a>
+  · reuse avoids ~{{ impact.saved_kg }} kg CO2e <small>(study average)</small></p>
 
 <section class="grid2">
   <div class="card">
@@ -37,6 +39,7 @@
       <a class="btn" href="/test/{{ dev.asset_tag }}">Functional test</a>
       <a class="btn" href="/devices/{{ dev.asset_tag }}/label">Label</a>
       <a class="btn" href="/devices/{{ dev.asset_tag }}/report.pdf" target="_blank">Condition report (PDF)</a>
+      <a class="btn" href="/r/{{ dev.report_token }}" target="_blank">Public report</a>
       {% if medusa_enabled() %}
       <form method="post" action="/devices/{{ dev.asset_tag }}/medusa" class="inline"><button {% if dev.medusa_product_id %}disabled title="already exported"{% endif %}>Create shop draft</button></form>
       {% endif %}

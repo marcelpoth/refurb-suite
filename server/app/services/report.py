@@ -18,8 +18,9 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Device, StatusEvent, utcnow
-from . import grading
+from . import grading, impact
 from .devices import clean_manufacturer, short_cpu
+from .verdict import nist_level
 
 T = {
     "sv": {
@@ -29,8 +30,9 @@ T = {
         "battery": "Batterihälsa", "tpm": "TPM 2.0", "win11": "Windows 11-kompatibel", "grade": "Skick (grad)",
         "status": "Status", "windows": "Windows", "yes": "Ja", "no": "Nej", "unknown": "Okänt",
         "components": "Komponenter", "kind": "Typ", "component": "Komponent", "size": "Storlek", "health": "Hälsa",
-        "erasure": "Dataradering", "erasure_intro": "Alla lagringsenheter har raderats med nwipe (ShredOS). Raderingscertifikaten "
-                                                    "bifogas i sin helhet som bilaga. SHA-256 anges för varje bifogad fil.",
+        "erasure": "Dataradering", "erasure_intro": "Alla lagringsenheter har raderats, antingen med enhetens eget raderingskommando "
+                                                    "(NVMe Sanitize / ATA Secure Erase, NIST SP 800-88 \"Purge\") eller genom överskrivning med nwipe (ShredOS, "
+                                                    "\"Clear\"). Raderingsintygen bifogas i sin helhet som bilaga. SHA-256 anges för varje bifogad fil.",
         "disk": "Disk", "method": "Metod", "verify": "Verifiering", "date": "Datum", "result": "Resultat", "certificate": "Certifikat",
         "erased": "RADERAD", "not_erased": "EJ RADERAD", "no_erasure": "Inga raderingscertifikat finns registrerade för denna maskin.",
         "tests": "Tester", "burnin": "Belastningstest (burn-in)", "functional": "Funktionstest", "duration": "Längd",
@@ -42,6 +44,8 @@ T = {
         "integrity_text": "Denna rapport genererades automatiskt av {company} ur verkstadens inventariesystem. "
                           "Rapportens egen SHA-256 registreras i maskinens historik vid skapandet; en kopia kan därmed kontrolleras mot originalet.",
         "appendix": "Bilaga: raderingscertifikat", "page": "Sida", "of": "av", "hours": "h", "min": "min",
+        "impact": "Utsläpp som undviks", "impact_text": "ca {saved} kg CO2e jämfört med en nytillverkad dator ({refurb} mot {new} kg; {source})",
+        "public": "Publik rapport",
         "chassis": {"laptop": "Bärbar dator", "desktop": "Stationär dator", "all-in-one": "Allt-i-ett", "mini": "Minidator",
                     "tablet": "Surfplatta", "server": "Server"},
         "kinds": {"disk": "Disk", "ram": "Minne", "cpu": "Processor", "gpu": "Grafik", "battery": "Batteri", "nic": "Nätverk",
@@ -58,8 +62,9 @@ T = {
         "battery": "Battery health", "tpm": "TPM 2.0", "win11": "Windows 11 capable", "grade": "Grade",
         "status": "Status", "windows": "Windows", "yes": "Yes", "no": "No", "unknown": "Unknown",
         "components": "Components", "kind": "Kind", "component": "Component", "size": "Size", "health": "Health",
-        "erasure": "Data erasure", "erasure_intro": "All storage devices were erased with nwipe (ShredOS). The erasure certificates "
-                                                    "are attached in full as an appendix. The SHA-256 of every attached file is listed.",
+        "erasure": "Data erasure", "erasure_intro": "All storage devices were erased, either with the drive's own erase command (NVMe Sanitize / "
+                                                    "ATA Secure Erase, NIST SP 800-88 \"Purge\") or by overwriting with nwipe (ShredOS, \"Clear\"). The erasure "
+                                                    "certificates are attached in full as an appendix. The SHA-256 of every attached file is listed.",
         "disk": "Disk", "method": "Method", "verify": "Verification", "date": "Date", "result": "Result", "certificate": "Certificate",
         "erased": "ERASED", "not_erased": "NOT ERASED", "no_erasure": "No erasure certificates are recorded for this machine.",
         "tests": "Tests", "burnin": "Burn-in (stress test)", "functional": "Functional test", "duration": "Duration",
@@ -71,6 +76,8 @@ T = {
         "integrity_text": "This report was generated automatically by {company} from the workshop inventory system. "
                           "The report's own SHA-256 is recorded in the machine's history when it is created, so a copy can be checked against the original.",
         "appendix": "Appendix: erasure certificates", "page": "Page", "of": "of", "hours": "h", "min": "min",
+        "impact": "Emissions avoided", "impact_text": "about {saved} kg CO2e compared with a newly made computer ({refurb} vs {new} kg; {source})",
+        "public": "Public report",
         "chassis": {"laptop": "Laptop", "desktop": "Desktop", "all-in-one": "All-in-one", "mini": "Mini PC", "tablet": "Tablet", "server": "Server"},
         "kinds": {"disk": "Disk", "ram": "Memory", "cpu": "Processor", "gpu": "Graphics", "battery": "Battery", "nic": "Ethernet",
                   "wlan": "Wireless", "display": "Display"},
@@ -211,6 +218,10 @@ def build(db: Session, dev: Device, lang: str | None = None, actor: str = "ui") 
     if dev.windows_installed_at:
         rows.append((t["windows"], f"Windows 11 {dev.windows_edition or ''}, {t['installed'].lower()} {_dt(dev.windows_installed_at)}"
                                    + (f", {t['activation'].lower()}: {dev.windows_activation}" if dev.windows_activation else "")))
+    est = impact.estimate(dev.chassis)
+    rows.append((t["impact"], t["impact_text"].format(saved=est["saved_kg"], refurb=est["refurbished_kg"], new=est["new_kg"], source=est["source"])))
+    if dev.report_url:
+        rows.append((t["public"], dev.report_url))
     doc.kv(rows)
     if not dev.grade and reasons:
         doc.set_font("Helvetica", "I", 8.5); doc.multi_cell(0, 4.5, _s("* " + "; ".join(reasons)), align="L", new_x=XPos.LMARGIN, new_y=YPos.NEXT); doc.ln(1)
@@ -255,7 +266,11 @@ def build(db: Session, dev: Device, lang: str | None = None, actor: str = "ui") 
             best = sorted(ok or recs, key=lambda w: (bool(w.method), w.finished_at or w.created_at))[-1] if recs else None
             files = files_of(recs)
             certs.extend(f for f in files if f not in certs)
-            return [label, (best.method or "-") if best else "-", (best.verify or "-") if best else "-",
+            method = "-"
+            if best and best.method:
+                level = nist_level(best.method)
+                method = best.method + (f"\nNIST {level}" if level else "")
+            return [label, method, (best.verify or "-") if best else "-",
                     _dt(best.finished_at or best.created_at) if best else "-",
                     t["erased"] if ok else t["not_erased"], "\n".join(f.name for f in files)]
 

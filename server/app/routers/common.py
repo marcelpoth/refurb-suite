@@ -23,6 +23,7 @@ def device_dict(dev: Device, full: bool = False) -> dict:
         "oem_key_present": dev.oem_key_present, "windows_plan": dev.windows_plan, "windows_edition": dev.windows_edition,
         "windows_activation": dev.windows_activation, "medusa_product_id": dev.medusa_product_id,
         "created_at": dev.created_at, "updated_at": dev.updated_at, "last_seen_at": dev.last_seen_at,
+        "report_url": dev.report_url,
     }
     if full:
         d["notes"] = dev.notes

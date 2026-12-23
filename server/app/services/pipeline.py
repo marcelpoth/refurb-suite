@@ -15,26 +15,30 @@ from sqlalchemy.orm import Session
 from ..models import Device, utcnow
 
 # First entry = default (portal select, menu, /api/boot/start without ?plan=).
+# "hwwipe" is the drive's own erase command (NVMe Sanitize/Format, ATA Secure Erase) run by the Alpine agent: minutes
+# instead of hours and NIST SP 800-88 "Purge". When it certifies every disk, the ShredOS overwrite ("wipe") that follows
+# is skipped; a drive it could not erase (frozen, unsupported) is left for ShredOS.
 PLANS: dict[str, list[str]] = {
-    "unattended": ["inventory", "wipe", "burnin", "windows"],
-    "standard": ["inventory", "wipe", "burnin", "functional"],
-    "standard_windows": ["inventory", "wipe", "burnin", "functional", "windows"],
+    "unattended": ["inventory", "hwwipe", "wipe", "burnin", "windows"],
+    "standard": ["inventory", "hwwipe", "wipe", "burnin", "functional"],
+    "standard_windows": ["inventory", "hwwipe", "wipe", "burnin", "functional", "windows"],
     "test_only": ["inventory", "burnin", "functional"],
-    "wipe_test": ["inventory", "wipe", "burnin"],
+    "wipe_test": ["inventory", "hwwipe", "wipe", "burnin"],
 }
 PLAN_TITLES = {
-    "unattended": "Inventory → wipe → burn-in → Windows 11 (nobody needed at the machine)",
-    "standard": "Inventory → wipe → burn-in → functional test",
-    "standard_windows": "Inventory → wipe → burn-in → functional test → Windows 11",
+    "unattended": "Inventory → erase → burn-in → Windows 11 (nobody needed at the machine)",
+    "standard": "Inventory → erase → burn-in → functional test",
+    "standard_windows": "Inventory → erase → burn-in → functional test → Windows 11",
     "test_only": "Inventory → burn-in → functional test (no wipe)",
-    "wipe_test": "Inventory → wipe → burn-in (no human needed)",
+    "wipe_test": "Inventory → erase → burn-in (no human needed)",
 }
 DEFAULT_PLAN = next(iter(PLANS))
-STAGE_TITLES = {"inventory": "Inventory", "wipe": "Wipe (ShredOS)", "burnin": "Burn-in", "functional": "Functional test",
-                "windows": "Windows install"}
+STAGE_TITLES = {"inventory": "Inventory", "hwwipe": "Fast erase (drive command)", "wipe": "Wipe (ShredOS)", "burnin": "Burn-in",
+                "functional": "Functional test", "windows": "Windows install"}
+WIPE_STAGES = ("hwwipe", "wipe")
 # Which boot.ipxe label runs a stage, and the kernel options the Alpine agent needs to know it is in a plan.
-STAGE_LABELS = {"inventory": "inventory", "wipe": "shredos_plan", "burnin": "burnin", "functional": "functional",
-                "windows": "windows"}
+STAGE_LABELS = {"inventory": "inventory", "hwwipe": "hwwipe", "wipe": "shredos_plan", "burnin": "burnin",
+                "functional": "functional", "windows": "windows"}
 
 
 def get(dev: Device) -> dict | None:
@@ -105,6 +109,12 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
         db.flush()
         return {"next": "poweroff", "stage": None, "state": "halted", "reason": plan["halt_reason"]}
     plan["done"].append(stage)
+    if stage == "hwwipe" and current_stage_of(plan) == "wipe" and dev.disks and not unwiped_disks(db, dev):
+        # Every disk already carries a successful certificate from the drive's own erase command: the overwrite
+        # with ShredOS would only cost hours, so it is marked done. Drives the command could not erase keep it.
+        plan["done"].append("wipe")
+        skip = "ShredOS overwrite skipped: every disk already erased and certified"
+        plan["note"] = f"{plan['note']} · {skip}" if plan.get("note") else f"{STAGE_TITLES[stage]}: {skip}"
     if len(plan["done"]) >= len(plan["stages"]):
         plan["state"] = "done"
         _save(dev, plan)
@@ -114,6 +124,13 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
     db.flush()
     nxt = current_stage(dev)
     return {"next": "reboot", "stage": nxt, "state": "active"}
+
+
+def current_stage_of(plan: dict) -> str | None:
+    for s in plan["stages"]:
+        if s not in plan["done"]:
+            return s
+    return None
 
 
 def unwiped_disks(db: Session, dev: Device) -> list[str]:
@@ -164,9 +181,9 @@ def boot_script(dev: Device | None) -> str:
     stage = current_stage(dev) if dev else None
     if not stage:
         return "#!ipxe\nexit\n"
-    opts = "refurb_plan=1" if stage in ("inventory", "burnin", "functional") else ""
+    opts = "refurb_plan=1" if stage in ("inventory", "hwwipe", "burnin", "functional") else ""
     plan = get(dev)
-    if stage == "inventory" and "wipe" in plan["stages"][plan["stages"].index("inventory") + 1:]:
+    if stage == "inventory" and any(s in WIPE_STAGES for s in plan["stages"][plan["stages"].index("inventory") + 1:]):
         # A wipe follows: the agent may already make the disks unbootable (partition tables zeroed) once the
         # inventory is uploaded, so no reboot on the way to ShredOS can land in the previous owner's Windows.
         opts += " refurb_prewipe=1"

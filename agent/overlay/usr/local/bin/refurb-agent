@@ -3,6 +3,7 @@
 
 Modes (from the kernel command line, refurb_mode=...):
   inventory   collect hardware data, upload, power off
+  hwwipe      inventory + erase every internal drive with its own command (NVMe Sanitize / ATA Secure Erase), upload records
   burnin      inventory + stress test, upload, power off
   functional  inventory + browser kiosk with the guided functional test
   full        inventory + burn-in + functional
@@ -667,6 +668,219 @@ def finish(action: str | None) -> int:
     return 0
 
 
+# ----------------------------------------------------------------------------- hardware erase (hwwipe)
+# The drive's own erase command instead of overwriting every block: NVMe Sanitize (block or crypto erase), NVMe Format
+# with secure-erase settings, or ATA Secure Erase. Minutes instead of hours, and NIST SP 800-88 "Purge" instead of
+# "Clear". Each drive is verified afterwards by reading sampled blocks across the whole device. Drives the command
+# cannot handle (SATA drive frozen by the firmware, feature unsupported, command failed) are reported as left for the
+# ShredOS overwrite that follows in the pipeline.
+SAMPLE_COUNT = 64
+SAMPLE_BYTES = 1 << 20
+UNFREEZE = OPTS.get("refurb_unfreeze", "0") == "1"   # try a 10 s suspend-to-RAM to unfreeze SATA security (opt-in)
+
+
+def _sample_offsets(size: int) -> list[int]:
+    if size <= 2 * SAMPLE_BYTES:
+        return [0]
+    step = (size - SAMPLE_BYTES) // (SAMPLE_COUNT - 1)
+    offs = [i * step for i in range(SAMPLE_COUNT)]
+    return sorted(set(offs + [0, size - SAMPLE_BYTES]))
+
+
+def _read_samples(dev: str, offsets: list[int]) -> list[tuple[int, bool, str]]:
+    """(offset, all_zero, sha256 prefix) for every sampled block, read past the page cache."""
+    import hashlib
+    sh(f"blockdev --flushbufs {dev} 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches", timeout=30)
+    out = []
+    try:
+        with open(dev, "rb", buffering=0) as f:
+            for off in offsets:
+                f.seek(off)
+                buf = f.read(SAMPLE_BYTES)
+                out.append((off, not any(buf), hashlib.sha256(buf).hexdigest()[:16]))
+    except OSError as e:
+        out.append((-1, False, f"read error: {e}"))
+    return out
+
+
+def _verify(dev: str, before: list, crypto: bool) -> tuple[bool, str]:
+    after = _read_samples(dev, [b[0] for b in before if b[0] >= 0])
+    if any(a[0] < 0 for a in after):
+        return False, "verification read failed: " + after[-1][2]
+    if not crypto:
+        zero = sum(1 for a in after if a[1])
+        return zero == len(after), f"sampled {zero}/{len(after)} blocks zero"
+    # Crypto erase leaves ciphertext, not zeros: every block that held data before must now read differently.
+    had_data = [(b, a) for b, a in zip(before, after) if not b[1]]
+    changed = sum(1 for b, a in had_data if b[2] != a[2])
+    if not had_data:
+        return False, "no sampled block held data before the erase; crypto erase cannot be verified by sampling"
+    return changed == len(had_data), f"sampled {changed}/{len(had_data)} blocks with data changed (crypto erase)"
+
+
+def _nvme_ctrl(name: str) -> str:
+    return "/dev/" + re.sub(r"n\d+$", "", name)
+
+
+def _nvme_json(cmd: str) -> dict:
+    try:
+        return json.loads(sh(cmd, timeout=60) or "{}")
+    except ValueError:
+        return {}
+
+
+def _nvme_wait_sanitize(ctrl: str, log: list, hours: float = 6) -> bool:
+    t_end = time.time() + hours * 3600
+    last = -1
+    while time.time() < t_end:
+        j = _nvme_json(f"nvme sanitize-log {ctrl} -o json")
+        sstat = int(j.get("sstat", 0)) & 0x7
+        prog = int(j.get("sprog", 0))
+        if sstat in (1, 4):
+            log.append(f"sanitize completed (sstat {j.get('sstat')})")
+            return True
+        if sstat == 3:
+            log.append(f"sanitize FAILED (sstat {j.get('sstat')})")
+            return False
+        if prog // 6554 != last // 6554:
+            say(f"  sanitize {prog * 100 // 65535}%")
+            last = prog
+        time.sleep(5)
+    log.append("sanitize timed out")
+    return False
+
+
+def _erase_nvme(d: dict) -> dict:
+    dev, ctrl = f"/dev/{d['slot']}", _nvme_ctrl(d["slot"])
+    log: list[str] = []
+    idc = _nvme_json(f"nvme id-ctrl {ctrl} -o json")
+    sanicap = int(idc.get("sanicap", 0) or 0)
+    fna = int(idc.get("fna", 0) or 0)
+    log.append(f"id-ctrl: sanicap=0x{sanicap:x} fna=0x{fna:x} model={idc.get('mn', '').strip()} fw={idc.get('fr', '').strip()}")
+    before = _read_samples(dev, _sample_offsets(int(d["size"])))
+    if sanicap & 0x2:
+        method, action, crypto = "NVMe Sanitize (block erase)", 2, False
+    elif sanicap & 0x1:
+        method, action, crypto = "NVMe Sanitize (crypto erase)", 4, True
+    elif fna & 0x4:
+        method, action, crypto = "NVMe Format (crypto erase, SES=2)", None, True
+    else:
+        method, action, crypto = "NVMe Format (user data erase, SES=1)", None, False
+    say(f"{d['slot']}: {method}")
+    started = now()
+    ok = False
+    if action is not None:
+        out = sh(f"nvme sanitize {ctrl} -a {action} 2>&1", timeout=120)
+        if re.search(r"invalid|unrecognized|usage", out, re.I):  # nvme-cli 2.x spelling
+            out += sh(f"nvme sanitize {ctrl} --sanact={'start-block-erase' if action == 2 else 'start-crypto-erase'} 2>&1", timeout=120)
+        log.append(f"nvme sanitize -a {action}: {out.strip()[:300]}")
+        time.sleep(3)
+        ok = _nvme_wait_sanitize(ctrl, log)
+    else:
+        ses = 2 if crypto else 1
+        out = sh(f"nvme format {dev} --ses={ses} --force --timeout=7200000 2>&1", timeout=7300)
+        log.append(f"nvme format --ses={ses}: {out.strip()[:300]}")
+        ok = "Success" in out or "success" in out
+    finished = now()
+    res = {"device_node": dev, "method": method, "started_at": started, "finished_at": finished, "log": "\n".join(log)}
+    if not ok:
+        res.update(status="failed", reason="erase command failed", verify=None)
+        return res
+    sh(f"blockdev --rereadpt {dev} 2>/dev/null", timeout=30)
+    verified, text = _verify(dev, before, crypto)
+    res["log"] += "\n" + text
+    res.update(status="success" if verified else "failed", verify=text, reason=None if verified else "verification failed")
+    return res
+
+
+def _erase_ata(d: dict) -> dict:
+    dev = f"/dev/{d['slot']}"
+    log: list[str] = []
+    info = sh(f"hdparm -I {dev} 2>&1", timeout=60)
+    sec = info.split("Security:", 1)[1] if "Security:" in info else ""
+    if not sec or "supported" not in sec:
+        return {"device_node": dev, "method": "ATA Secure Erase", "status": "skipped", "reason": "ATA security feature set not supported", "log": info[-800:]}
+    if re.search(r"^\s*frozen", sec, re.M) and not re.search(r"not\s+frozen", sec):
+        if UNFREEZE and shutil.which("rtcwake"):
+            say(f"{d['slot']}: security frozen; trying a 10 s suspend to unfreeze")
+            sh("rtcwake -m mem -s 10 2>&1", timeout=90)
+            time.sleep(3)
+            info = sh(f"hdparm -I {dev} 2>&1", timeout=60)
+            sec = info.split("Security:", 1)[1] if "Security:" in info else ""
+        if re.search(r"^\s*frozen", sec, re.M) and not re.search(r"not\s+frozen", sec):
+            return {"device_node": dev, "method": "ATA Secure Erase", "status": "skipped",
+                    "reason": "drive security is frozen by the firmware (left for ShredOS)", "log": sec[:800]}
+    if re.search(r"^\s*enabled", sec, re.M) and not re.search(r"not\s+enabled", sec):
+        return {"device_node": dev, "method": "ATA Secure Erase", "status": "skipped", "reason": "a security password is already set on this drive", "log": sec[:800]}
+    enhanced = "supported: enhanced erase" in sec
+    m = re.search(r"(\d+)\s*min for (?:ENHANCED )?SECURITY ERASE UNIT", sec)
+    est = int(m.group(1)) if m else 60
+    method = "ATA Secure Erase (enhanced)" if enhanced else "ATA Secure Erase"
+    say(f"{d['slot']}: {method}, drive estimates {est} min")
+    before = _read_samples(dev, _sample_offsets(int(d["size"])))
+    started = now()
+    out = sh(f"hdparm --user-master u --security-set-pass refurb {dev} 2>&1", timeout=60)
+    log.append("set-pass: " + out.strip()[-200:])
+    cmd = "--security-erase-enhanced" if enhanced else "--security-erase"
+    out = sh(f"hdparm --user-master u {cmd} refurb {dev} 2>&1", timeout=max(est * 60 * 3, 900))
+    log.append(f"{cmd}: " + out.strip()[-300:])
+    finished = now()
+    after_info = sh(f"hdparm -I {dev} 2>&1", timeout=60)
+    still_enabled = "Security:" in after_info and re.search(r"^\s*enabled", after_info.split("Security:", 1)[1], re.M) \
+        and not re.search(r"not\s+enabled", after_info.split("Security:", 1)[1])
+    res = {"device_node": dev, "method": method, "started_at": started, "finished_at": finished}
+    if still_enabled or "error" in out.lower() or "failed" in out.lower():
+        sh(f"hdparm --user-master u --security-disable refurb {dev} 2>&1", timeout=60)   # never leave a locked drive behind
+        res.update(status="failed", reason="secure erase did not complete", log="\n".join(log))
+        return res
+    sh(f"blockdev --rereadpt {dev} 2>/dev/null", timeout=30)
+    verified, text = _verify(dev, before, crypto=False)
+    if not verified and re.search(r"sampled \d+/\d+ blocks zero", text):
+        # Some SSDs return ones or random data after a secure erase; a changed-block check is the fair test then.
+        verified, text = _verify(dev, before, crypto=True)
+    log.append(text)
+    res.update(status="success" if verified else "failed", verify=text, reason=None if verified else "verification failed", log="\n".join(log))
+    return res
+
+
+def hardware_erase(report: dict) -> list[dict]:
+    allowed = {d["name"] for d in internal_disks()}
+    results = []
+    for d in report["components"]:
+        if d["kind"] != "disk" or d.get("slot") not in allowed:
+            continue
+        bus = (d.get("attributes") or {}).get("bus") or ""
+        try:
+            r = _erase_nvme(d) if bus == "nvme" or d["slot"].startswith("nvme") else _erase_ata(d)
+        except Exception as e:  # one bad drive must not stop the others
+            r = {"device_node": f"/dev/{d['slot']}", "method": "hardware erase", "status": "failed", "reason": f"agent error: {e}", "log": ""}
+        r.update(drive_serial=d.get("serial"), drive_model=d.get("model"), drive_size=d.get("size"), serial=report["serial"])
+        say(f"{d['slot']}: {r['status']}" + (f" ({r.get('reason')})" if r.get("reason") else "") + (f", {r.get('verify')}" if r.get("verify") else ""))
+        results.append(r)
+    return results
+
+
+def run_hwwipe(report: dict) -> int:
+    results = hardware_erase(report)
+    notes = []
+    for r in results:
+        if r["status"] in ("success", "failed"):
+            api("POST", "/api/ingest/wipe", r)
+        name = r["device_node"].replace("/dev/", "")
+        if r["status"] == "success":
+            mins = 0
+            try:
+                mins = int((datetime.fromisoformat(r["finished_at"]) - datetime.fromisoformat(r["started_at"])).total_seconds() // 60)
+            except (KeyError, ValueError):
+                pass
+            notes.append(f"{name}: {r['method']} in {mins} min, {r.get('verify')}")
+        else:
+            notes.append(f"{name}: {r.get('reason')}")
+    if not results:
+        notes.append("no internal disk to erase")
+    return finish_stage("hwwipe", True, extra="; ".join(notes))
+
+
 # ----------------------------------------------------------------------------- main
 def main() -> int:
     say(f"agent {VERSION}  mode={MODE}  server={SERVER}")
@@ -688,7 +902,7 @@ def main() -> int:
     res = api("POST", "/api/ingest/inventory", report)
     if not res:
         say("inventory upload failed")
-        plan_advance(MODE if MODE in ("inventory", "burnin", "functional") else "inventory", False, "inventory upload failed")
+        plan_advance(MODE if MODE in ("inventory", "hwwipe", "burnin", "functional") else "inventory", False, "inventory upload failed")
         return 1
     tag = res["asset_tag"]
     say(f"inventory saved as {tag} ({'new device' if res['created'] else 'updated'}), status {res['status']}, suggested grade {res.get('grade_suggested')}")
@@ -698,7 +912,7 @@ def main() -> int:
         hint = hidden_drive_hint(report)
         say(f"WARNING: {hint}")
         if PLAN:  # a plan without a disk cannot wipe, burn in or install anything: stop here with the reason on the device page
-            return finish_stage(MODE if MODE in ("inventory", "burnin", "functional") else "inventory", False, hint)
+            return finish_stage(MODE if MODE in ("inventory", "hwwipe", "burnin", "functional") else "inventory", False, hint)
 
     if MODE == "inventory":
         extra = None
@@ -707,6 +921,9 @@ def main() -> int:
             extra = destroy_boot_structures()
             say(extra)
         return finish_stage("inventory", True, extra=extra)
+
+    if MODE == "hwwipe":
+        return run_hwwipe(report)
 
     if MODE in ("burnin", "full"):
         r = burnin(report)

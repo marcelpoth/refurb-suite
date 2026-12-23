@@ -55,6 +55,8 @@ uses the camera to read labels. Set `BASE_URL=https://SERVER_IP` in `.env` so pr
 
 `/labels?lot=<lot>` or `/labels?tags=YL-00001,YL-00002` renders 50 × 25 mm labels with QR code, asset tag, model and
 company. Print on label sheets or a label printer at 100 %. Bulk intake (**New**, count > 1) jumps straight to the label sheet.
+The QR opens the device's public report (`PUBLIC_BASE_URL/r/<token>`, see README "Public report"); the portal's scanner
+resolves it to the device page.
 
 ## Wipe certificates
 

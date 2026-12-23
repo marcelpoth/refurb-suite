@@ -39,6 +39,8 @@ def migrate(engine) -> None:
         conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN IF NOT EXISTS plan_json TEXT")
         conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN IF NOT EXISTS medusa_po_item_id VARCHAR(64)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_devices_medusa_po_item_id ON devices (medusa_po_item_id)")
+        conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN IF NOT EXISTS report_token VARCHAR(32)")
+        conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS ix_devices_report_token ON devices (report_token)")
 
 
 @asynccontextmanager

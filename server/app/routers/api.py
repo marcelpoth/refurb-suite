@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..db import get_db
 from ..models import STATUSES, Device, TestRun, WipeRecord, utcnow
-from ..schemas import DeployPlan, DeviceCreate, DeviceUpdate, InventoryReport, StatusChange, TestReport, WindowsStatus
+from ..schemas import DeployPlan, DeviceCreate, DeviceUpdate, InventoryReport, StatusChange, TestReport, WindowsStatus, WipeReport
 from ..services import devices as devsvc
 from ..services import grading, medusa, pipeline, report, tzif, wipe_import
 from .common import device_dict, require_agent_token
@@ -183,6 +183,19 @@ async def ingest_wipe_files(files: list[UploadFile] = File(...), system_serial: 
                         "matched_device": r.device.asset_tag if r.device else None})
     db.commit()
     return {"records": out}
+
+
+@agent_router.post("/ingest/wipe")
+def ingest_wipe(body: WipeReport, db: Session = Depends(get_db)):
+    """A drive erased by the agent's hardware command. Writes a text certificate under data/certificates (so the
+    condition report can list and hash it) and a WipeRecord linked to the disk."""
+    dev = devsvc.find(db, body.asset_tag, body.serial)
+    if not dev:
+        raise HTTPException(404, "unknown device: run inventory first")
+    rec = wipe_import.record_hardware_wipe(db, dev, body)
+    db.commit()
+    return {"id": rec.id, "asset_tag": dev.asset_tag, "status": rec.status, "device_status": dev.status,
+            "component_id": rec.component_id}
 
 
 @agent_router.post("/incoming/scan")

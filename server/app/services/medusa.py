@@ -11,6 +11,7 @@ import httpx
 
 from ..config import settings
 from ..models import Device
+from . import impact
 
 GRADE_TEXT = {
     "A": "Mycket gott skick, obetydliga bruksspår.",
@@ -47,6 +48,11 @@ def describe(dev: Device) -> str:
     if dev.grade:
         lines.append(f"Skick: {dev.grade}. {GRADE_TEXT.get(dev.grade, '')}")
     lines.append("Alla lagringsenheter är raderade med certifierad metod. Raderingsintyg finns.")
+    if dev.report_url:
+        lines.append(f"Testrapport för just denna dator: {dev.report_url}")
+    saved = impact.estimate(dev.chassis)["saved_kg"]
+    lines.append(f"Att köpa den här datorn rekonditionerad i stället för ny undviker uppskattningsvis {saved} kg CO2e "
+                 "(studiegenomsnitt, inte uppmätt på denna maskin).")
     return "\n\n".join(lines)
 
 
@@ -58,7 +64,8 @@ def build_payload(dev: Device) -> dict:
         "status": "draft",
         "description": describe(dev),
         "metadata": {"asset_tag": dev.asset_tag, "serial": dev.serial, "grade": dev.grade, "cpu": dev.cpu,
-                     "ram_mb": dev.ram_total_mb, "storage": dev.storage_summary, "battery_health": dev.battery_health},
+                     "ram_mb": dev.ram_total_mb, "storage": dev.storage_summary, "battery_health": dev.battery_health,
+                     "report_url": dev.report_url},
         "options": [{"title": "Variant", "values": ["Standard"]}],
         "variants": [{
             "title": dev.asset_tag,

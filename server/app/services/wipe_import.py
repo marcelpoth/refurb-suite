@@ -249,6 +249,49 @@ def import_file(db: Session, stored: Path, *, source: str, system_serial: str | 
     return records
 
 
+def record_hardware_wipe(db: Session, dev, body) -> WipeRecord:
+    """Store the agent's hardware-erase result as a certificate file plus a WipeRecord on the matching disk."""
+    stamp = utcnow().strftime("%Y%m%d-%H%M%S")
+    status = "success" if body.status == "success" else "failed"
+    lines = [
+        f"{settings.company_name} - drive erasure record",
+        f"Generated: {stamp} UTC",
+        f"Asset tag: {dev.asset_tag}",
+        f"System serial: {dev.serial or ''}",
+        f"System: {dev.title}",
+        "",
+        f"Drive model: {body.drive_model or ''}",
+        f"Serial number: {body.drive_serial or ''}",
+        f"Size: {body.drive_size or ''} bytes",
+        f"Device: {body.device_node or ''}",
+        f"Method: {body.method}",
+        f"Verification: {body.verify or 'none'}",
+        f"Start time: {body.started_at:%Y-%m-%d %H:%M:%S}" if body.started_at else "Start time: -",
+        f"End time: {body.finished_at:%Y-%m-%d %H:%M:%S}" if body.finished_at else "End time: -",
+        f"Result: {'ERASED' if status == 'success' else 'FAILED'}" + (f" ({body.reason})" if body.reason else ""),
+        "",
+        "Tool output:",
+        (body.log or "").strip(),
+        "",
+    ]
+    safe_serial = re.sub(r"[^A-Za-z0-9_-]", "_", body.drive_serial or "nodrive")
+    stored = settings.certificates_dir / f"{stamp}-hwwipe-{dev.asset_tag}-{safe_serial}.txt"
+    stored.write_text("\n".join(lines), encoding="utf-8")
+    rec = WipeRecord(device_id=dev.id, drive_serial=body.drive_serial, drive_model=body.drive_model,
+                     system_serial=devsvc.clean_serial(body.serial) or dev.serial, method=body.method, rounds=1,
+                     verify=body.verify, status=status, started_at=body.started_at, finished_at=body.finished_at or utcnow(),
+                     source="agent", log_path=str(stored), summary="\n".join(lines)[:4000])
+    comp = devsvc.find_component_by_serial(db, body.drive_serial) if body.drive_serial else None
+    if comp is not None and comp.device_id != dev.id:
+        comp = None
+    devsvc.attach_wipe(db, dev, rec, component=comp)
+    db.add(rec)
+    db.flush()
+    db.refresh(dev)
+    devsvc.recompute_wipe_status(db, dev, actor="agent")
+    return rec
+
+
 def scan_incoming(db: Session) -> int:
     """Import every file dropped in the incoming folder (FTP target, USB copy). Returns count."""
     count = 0

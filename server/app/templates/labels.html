@@ -19,7 +19,7 @@ body { font-family: system-ui, "Segoe UI", Arial, sans-serif; margin: 0; }
 <div class="bar">Label size 50 × 25 mm. <button onclick="print()">Print</button> <a href="/">Back</a></div>
 <div class="sheet">
 {% for dev, svg in items %}
-<div class="label">{{ svg|safe }}<div class="txt">
+<div class="label" data-url="{{ dev.report_url }}">{{ svg|safe }}<div class="txt">
   <div class="t">{{ dev.asset_tag }}</div>
   <div class="m">{{ dev.title }}</div>
   {% if dev.serial %}<div class="s">S/N {{ dev.serial }}</div>{% endif %}

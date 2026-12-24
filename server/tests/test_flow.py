@@ -386,7 +386,7 @@ def test_public_report_page(client):
     # only the inventory so far: battery and drive health come from it, memory and processor are listed as not tested
     page = client.get(f"/r/{token}?lang=en").text
     assert "Device health record" in page and "EliteBook 840 G6" in page
-    assert "These were not checked" in page and page.count("Not tested") >= 2
+    assert "These were not checked" in page and page.count('class="mark m-untested"') >= 2
     assert "Erased and verified" not in page
     assert "/devices/" not in page   # no way into the portal from the public page
     # wipe + tests + Windows

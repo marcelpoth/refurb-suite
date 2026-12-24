@@ -63,8 +63,9 @@ def index(request: Request, db: Session = Depends(get_db), status: str | None = 
     counts = dict(db.execute(select(Device.status, func.count()).group_by(Device.status)).all())
     unmatched = db.scalar(select(func.count()).select_from(WipeRecord).where(WipeRecord.device_id.is_(None)))
     lots = [r[0] for r in db.execute(select(Device.lot).where(Device.lot.isnot(None)).distinct().order_by(Device.lot))]
+    halted = [d for d in db.scalars(select(Device).where(Device.plan_json.like('%"state": "halted"%')).order_by(Device.updated_at.desc()).limit(20))]
     return render(request, "index.html", devices=devices, counts=counts, status=status, q=q or "", lot=lot,
-                  lots=lots, unmatched=unmatched)
+                  lots=lots, unmatched=unmatched, halted=halted)
 
 
 @router.get("/scan", response_class=HTMLResponse)

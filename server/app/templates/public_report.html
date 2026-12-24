@@ -10,101 +10,91 @@
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 </head>
 <body>
-<div class="wrap">
-<header class="rep">
-  <div>
-    <div class="brand">{{ settings.company_name }}</div>
-    <div class="kicker">{{ t.title }} · {{ t.subtitle }}</div>
-  </div>
-  <a class="lang" href="?lang={{ t.lang_other }}">{{ t.lang_switch }}</a>
-</header>
+<div class="sheet">
+<div class="head">
+  <div class="co">{{ settings.company_name }}<span>{{ t.title }}</span></div>
+  <a href="?lang={{ t.lang_other }}">{{ t.lang_switch }}</a>
+</div>
 
 <h1>{{ dev.title }}</h1>
-<p class="sub">{{ [dev.cpu|short_cpu, (dev.ram_total_mb // 1024 ~ ' GB') if dev.ram_total_mb else '', dev.storage_summary or ''] | reject('equalto', '') | join(' · ') }}</p>
-<div class="meta">
-  <div><small>{{ t.report_id }}</small><b>{{ dev.asset_tag }}</b></div>
+<p class="specline">{{ [dev.cpu|short_cpu, (dev.ram_total_mb // 1024 ~ ' GB') if dev.ram_total_mb else '', dev.storage_summary or '', t.chassis.get(dev.chassis or '', '')] | reject('equalto', '') | join(' · ') }}</p>
+<div class="facts">
+  <div><small>{{ t.report_id }}</small><b class="mono">{{ dev.asset_tag }}</b></div>
   <div><small>{{ t.checked }}</small><b>{{ s.checked_at.strftime('%Y-%m-%d') }}</b></div>
   {% if dev.serial %}<div><small>{{ t.serial }}</small><b class="mono">{{ dev.serial }}</b></div>{% endif %}
   <div><small>{{ t.grade }}</small><b>{{ dev.grade or t.grade_none }}</b></div>
 </div>
 
+<section>
 <h2>{{ t.overall }}</h2>
-<div class="card verdict v-{{ s.verdict }}">
-  <div class="mark">{{ {'pass': '✓', 'watch': '!', 'fail': '✕', 'untested': '?'}[s.verdict] }}</div>
-  <div>
-    <p class="line">
-      {% if s.verdict == 'pass' %}{{ t.verdict.pass }}
-      {% elif s.verdict == 'watch' %}{{ (t.verdict.watch if s.watch == 1 else t.verdict.watch_pl).format(n=s.watch) }}
-      {% elif s.verdict == 'fail' %}{{ (t.verdict.fail if s.failed == 1 else t.verdict.fail_pl).format(n=s.failed) }}
-      {% else %}{{ t.verdict.untested }}{% endif %}
-    </p>
-    <div class="count">{{ t.of_checks.format(tested=s.tested) }}{% if dev.grade %} · {{ t.grade }} {{ dev.grade }}: {{ t.grade_text[dev.grade] }}{% endif %}</div>
-  </div>
+<div class="verdict v-{{ s.verdict }}">
+  <p class="line">
+    {% if s.verdict == 'pass' %}{{ t.verdict.pass }}
+    {% elif s.verdict == 'watch' %}{{ (t.verdict.watch if s.watch == 1 else t.verdict.watch_pl).format(n=s.watch) }}
+    {% elif s.verdict == 'fail' %}{{ (t.verdict.fail if s.failed == 1 else t.verdict.fail_pl).format(n=s.failed) }}
+    {% else %}{{ t.verdict.untested }}{% endif %}
+  </p>
+  <div class="count">{{ t.of_checks.format(tested=s.tested) }}{% if dev.grade %} · {{ t.grade }} {{ dev.grade }}: {{ t.grade_text[dev.grade] }}{% endif %}</div>
 </div>
-{% if dev.grade %}<p class="muted">{{ t.grade_note }}</p>{% endif %}
-
+{% if dev.grade %}<p class="note">{{ t.grade_note }}</p>{% endif %}
 {% set vitals = [] %}
 {% for c in s.checks if c.key in ('battery', 'drive', 'memory') and c.result != 'untested' %}{% set _ = vitals.append(c) %}{% endfor %}
 {% if vitals %}
-<h2>{{ t.vitals }}</h2>
-<div class="vitals">
+<div class="figures">
   {% for c in vitals[:3] %}
-  <div class="card r-{{ c.result }}">
-    <small>{{ t.checks[c.key] }}</small>
-    {% if c.key == 'battery' %}<div class="big">{{ c.detail.percent }} %</div><div class="note">{{ t.d.battery.format(percent=c.detail.percent).split('.')[0] }}</div>
-    {% elif c.key == 'drive' %}<div class="big">{{ t.result[c.result] }}</div><div class="note">{{ c.detail.model or '' }}{% if c.detail.wear is not none %} · {{ c.detail.wear }} %{% endif %}</div>
-    {% else %}<div class="big">{{ c.detail.gb }} GB</div><div class="note">{{ t.result[c.result] }}{% if c.detail.minutes %} · {{ c.detail.minutes }} min{% endif %}</div>{% endif %}
+  <div>
+    {% if c.key == 'battery' %}<div class="n">{{ c.detail.percent }}<small>%</small></div><div class="l">{{ t.checks.battery }}</div>
+    {% elif c.key == 'drive' %}<div class="n">{{ t.result[c.result] }}</div><div class="l">{{ t.checks.drive }}{% if c.detail.wear is not none %} · {{ c.detail.wear }} %{% endif %}</div>
+    {% else %}<div class="n">{{ c.detail.gb }}<small>GB</small></div><div class="l">{{ t.checks.memory }} · {{ t.result[c.result] }}</div>{% endif %}
   </div>
   {% endfor %}
 </div>
 {% endif %}
+</section>
 
+<section>
 <h2>{{ t.all_results }}</h2>
-<div class="card">
-<ul class="results">
+<table class="results">
 {% for c in s.checks if c.result != 'untested' %}
   {% set d = c.detail %}
-  <li class="r-{{ c.result }}">
-    <span class="ico">{{ {'pass': '✓', 'watch': '!', 'fail': '✕'}[c.result] }}</span>
-    <div>
-      <div class="name">{{ t.checks[c.key] }}</div>
-      <div class="det">
-        {% if c.key == 'battery' %}{{ t.d.battery.format(percent=d.percent) }}
-        {% elif c.key == 'drive' %}{% if d.smart_failed %}{{ t.d.drive_fail.format(model=d.model) }}{% elif d.bad_sectors %}{{ t.d.drive_bad.format(model=d.model) }}{% elif d.wear is not none and d.wear >= 70 %}{{ t.d.drive_wear.format(model=d.model, wear=d.wear) }}{% else %}{{ t.d.drive_ok.format(model=d.model) }}{% endif %}{% if d.hours %} · {{ d.hours }} h{% endif %}
-        {% elif c.key == 'memory' %}{% if c.result == 'fail' %}{{ t.d.memory_fail }}{% else %}{{ t.d.memory.format(gb=d.gb, minutes=d.minutes or '?') }}{% endif %}
-        {% elif c.key == 'processor' %}{% if d.peak_c is not none %}{{ t.d.processor.format(peak_c=d.peak_c) }}{% endif %}{% if d.throttle_pct %}{{ t.d.throttle.format(throttle_pct=d.throttle_pct) }}{% endif %}
-        {% elif c.key == 'disk_speed' %}{{ d.slot }}: {{ t.d.disk_speed.format(read=d.read) }}
-        {% elif c.key == 'wifi' %}{{ t.d.wifi.format(networks=d.networks) if d.networks else t.d.wifi_none }}
-        {% elif c.key == 'tpm' %}{{ t.d.tpm if c.result == 'pass' else t.d.tpm_no }}
-        {% elif c.key == 'windows' %}{{ t.d.windows.format(edition=d.edition or '', activation=d.activation or '–') }}
-        {% elif c.key == 'wipe' %}{% if c.result == 'pass' %}{{ t.d.wipe.format(model=d.model or '', method=d.method or '') }}{% else %}{{ t.d.wipe_fail.format(model=d.model or '') }}{% endif %}
-        {% else %}{{ t.d.hand if c.result == 'pass' else t.d.hand_fail }}{% if d.note %} {{ d.note }}{% endif %}{% endif %}
-      </div>
-    </div>
-    <span class="tag">{{ t.result[c.result] }}</span>
-  </li>
+  <tr>
+    <td class="mark m-{{ c.result }}">{{ t.mark[c.result] }}</td>
+    <td class="what">{{ t.checks[c.key] }}</td>
+    <td class="det">
+      {% if c.key == 'battery' %}{{ t.d.battery.format(percent=d.percent) }}
+      {% elif c.key == 'drive' %}{% if d.smart_failed %}{{ t.d.drive_fail.format(model=d.model) }}{% elif d.bad_sectors %}{{ t.d.drive_bad.format(model=d.model) }}{% elif d.wear is not none and d.wear >= 70 %}{{ t.d.drive_wear.format(model=d.model, wear=d.wear) }}{% else %}{{ t.d.drive_ok.format(model=d.model) }}{% endif %}{% if d.hours %} · {{ d.hours }} h{% endif %}
+      {% elif c.key == 'memory' %}{% if c.result == 'fail' %}{{ t.d.memory_fail }}{% else %}{{ t.d.memory.format(gb=d.gb, minutes=d.minutes or '?') }}{% endif %}
+      {% elif c.key == 'processor' %}{% if d.peak_c is not none %}{{ t.d.processor.format(peak_c=d.peak_c) }}{% endif %}{% if d.throttle_pct %}{{ t.d.throttle.format(throttle_pct=d.throttle_pct) }}{% endif %}
+      {% elif c.key == 'disk_speed' %}{{ d.slot }}: {{ t.d.disk_speed.format(read=d.read) }}
+      {% elif c.key == 'wifi' %}{{ t.d.wifi.format(networks=d.networks) if d.networks else t.d.wifi_none }}
+      {% elif c.key == 'tpm' %}{{ t.d.tpm if c.result == 'pass' else t.d.tpm_no }}
+      {% elif c.key == 'windows' %}{{ t.d.windows.format(edition=d.edition or '', activation=d.activation or '–') }}
+      {% elif c.key == 'wipe' %}{% if c.result == 'pass' %}{{ t.d.wipe.format(model=d.model or '', method=d.method or '') }}{% else %}{{ t.d.wipe_fail.format(model=d.model or '') }}{% endif %}
+      {% else %}{{ t.d.hand if c.result == 'pass' else t.d.hand_fail }}{% if d.note %} {{ d.note }}{% endif %}{% endif %}
+    </td>
+  </tr>
 {% else %}
-  <li class="r-untested"><span class="ico">?</span><div class="name">{{ t.verdict.untested }}</div><span></span></li>
+  <tr><td class="mark m-untested">{{ t.mark.untested }}</td><td class="what" colspan="2">{{ t.verdict.untested }}</td></tr>
 {% endfor %}
-</ul>
-</div>
+</table>
+</section>
 
+<section>
 <h2>{{ t.not_tested }}</h2>
-<div class="card">
-{% if s.untested %}<p class="muted" style="margin-top:0">{{ t.not_tested_intro }}</p>
-<ul class="results">{% for c in s.untested %}<li class="r-untested"><span class="ico">·</span><div class="name">{{ t.checks[c.key] }}{% if c.key in ('drive', 'wipe') and c.detail.model %} <span class="muted">{{ c.detail.model }}</span>{% endif %}</div><span class="tag">{{ t.result.untested }}</span></li>{% endfor %}</ul>
-{% else %}<p class="muted" style="margin:0">{{ t.not_tested_none }}</p>{% endif %}
-</div>
+{% if s.untested %}<p class="note">{{ t.not_tested_intro }}</p>
+<table class="results">{% for c in s.untested %}<tr><td class="mark m-untested">{{ t.mark.untested }}</td><td class="what">{{ t.checks[c.key] }}</td><td class="det">{% if c.key in ('drive', 'wipe') and c.detail.model %}{{ c.detail.model }}{% endif %}</td></tr>{% endfor %}</table>
+{% else %}<p class="note">{{ t.not_tested_none }}</p>{% endif %}
+</section>
 
+<section>
 <h2>{{ t.wipe_h }}</h2>
-<div class="card">
 {% if s.wipes %}
-<p class="muted" style="margin-top:0">{{ t.wipe_intro }}</p>
+<p class="note">{{ t.wipe_intro }}</p>
 {% for w in s.wipes %}
-<div class="wipe">
-  <div class="wipe-head"><b>{{ w.model or '–' }}</b>{% if w.size %} <span class="muted">{{ w.size }}</span>{% endif %}
-    {% if w.ok %}<span class="tag ok-tag">{{ t.erased }}</span>{% else %}<span class="tag bad-tag">{{ t.not_erased }}</span>{% endif %}</div>
-  <dl class="specs">
+<div class="drive">
+  <span class="stamp {{ 'ok' if w.ok else 'bad' }}">{{ t.erased if w.ok else t.not_erased }}</span>
+  <h3>{{ w.model or '–' }}{% if w.size %} <span>{{ w.size }}</span>{% endif %}</h3>
+  <dl class="kv">
     {% if w.serial %}<dt>{{ t.serial }}</dt><dd class="mono">{{ w.serial }}</dd>{% endif %}
     <dt>{{ t.method }}</dt><dd>{{ w.method or '–' }}</dd>
     {% if w.nist %}<dt>{{ t.nist }}</dt><dd>{{ w.nist }}</dd>{% endif %}
@@ -115,13 +105,13 @@
   </dl>
 </div>
 {% endfor %}
-{% else %}<p class="muted" style="margin:0">{{ t.wipe_none }}</p>{% endif %}
-</div>
+{% else %}<p class="note">{{ t.wipe_none }}</p>{% endif %}
+</section>
 
+<section>
 <h2>{{ t.specs }}</h2>
-<div class="card">
-<p class="muted" style="margin-top:0">{{ t.as_reported }}</p>
-<dl class="specs">
+<p class="small">{{ t.as_reported }}</p>
+<dl class="kv">
   <dt>{{ t.manufacturer }}</dt><dd>{{ dev.manufacturer|clean_vendor or '–' }}</dd>
   <dt>{{ t.model }}</dt><dd>{{ dev.model or dev.product_name or '–' }}</dd>
   <dt>{{ t.type }}</dt><dd>{{ t.chassis.get(dev.chassis or '', dev.chassis or '–') }}</dd>
@@ -134,33 +124,39 @@
   {% if dev.secure_boot is not none %}<dt>{{ t.secure_boot }}</dt><dd>{{ t.yes if dev.secure_boot else t.no }}</dd>{% endif %}
   {% if dev.windows_installed_at %}<dt>Windows</dt><dd>Windows 11 {{ dev.windows_edition or '' }} · {{ dev.windows_installed_at.strftime('%Y-%m-%d') }}</dd>{% endif %}
 </dl>
-</div>
+</section>
 
+<section class="impact">
 <h2>{{ t.impact_h }}</h2>
-<div class="card impact">
-  <p class="big">{{ t.impact_kg.format(saved=impact.saved_kg) }}</p>
-  <p class="muted" style="margin:4px 0 0">{{ t.impact_text }}</p>
-  <div class="eq">
-    <div>{{ t.impact_car.format(km='{:,}'.format(impact.car_km).replace(',', ' ')) }}</div>
-    <div>{{ t.impact_trees.format(trees=impact.tree_years) }}</div>
-    <div>{{ t.impact_vs.format(refurb=impact.refurbished_kg, new=impact.new_kg) }}</div>
-  </div>
-  <p class="muted" style="margin:8px 0 0">{{ t.impact_source.format(source=impact.source) }}</p>
-</div>
+<p><span class="n">{{ t.impact_kg.format(saved=impact.saved_kg) }}</span></p>
+<p class="note">{{ t.impact_text }}</p>
+<table>
+  <tr><td>{{ '{:,}'.format(impact.car_km).replace(',', ' ') }} km</td><td>{{ t.impact_car_l }}</td></tr>
+  <tr><td>{{ impact.tree_years }}</td><td>{{ t.impact_trees_l }}</td></tr>
+  <tr><td>{{ impact.refurbished_kg }} / {{ impact.new_kg }} kg</td><td>{{ t.impact_vs_l }}</td></tr>
+</table>
+<p class="small">{{ t.impact_source.format(source=impact.source) }}</p>
+</section>
 
+<section>
 <h2>{{ t.thresholds }}</h2>
-<div class="card muted">
-  {{ t.thr_battery }}<br>{{ t.thr_drive }}<br>{{ t.thr_memory }}<br>{{ t.thr_cpu.format(max=95) }}
-</div>
+<ul class="thresholds">
+  <li>{{ t.thr_battery }}</li><li>{{ t.thr_drive }}</li><li>{{ t.thr_memory }}</li><li>{{ t.thr_cpu.format(max=95) }}</li>
+</ul>
+</section>
 
-{% if pdf %}<p style="margin-top:20px"><a class="btn" href="/r/{{ dev.report_token }}/report.pdf">{{ t.pdf }}</a> <span class="muted">{{ t.pdf_note }}</span></p>{% endif %}
+{% if pdf %}<section><a class="pdf" href="/r/{{ dev.report_token }}/report.pdf">{{ t.pdf }}</a> <span class="small">{{ t.pdf_note }}</span></section>{% endif %}
 
+<section>
 <h2>{{ t.authenticity }}</h2>
-<div class="card muted">{{ t.authenticity_text.format(company=settings.company_name, tag=dev.asset_tag) }}</div>
+<p class="note">{{ t.authenticity_text.format(company=settings.company_name, tag=dev.asset_tag) }}</p>
+</section>
 
-<footer class="rep">
-  {{ t.issued_by }} {{ settings.company_name }}{% if settings.company_address %}, {{ settings.company_address }}{% endif %} · <a href="{{ settings.support_url }}">{{ settings.support_url.replace('https://','').replace('http://','') }}</a><br>
-  {{ t.generated }} {{ now.strftime('%Y-%m-%d %H:%M') }} UTC · {{ t.report_id }} {{ dev.asset_tag }}
+<footer>
+  <span>{{ t.issued_by }} {{ settings.company_name }}{% if settings.company_address %}, {{ settings.company_address }}{% endif %}</span>
+  <span><a href="{{ settings.support_url }}">{{ settings.support_url.replace('https://','').replace('http://','') }}</a></span>
+  <span>{{ t.generated }} {{ now.strftime('%Y-%m-%d %H:%M') }} UTC</span>
+  <span>{{ t.report_id }} {{ dev.asset_tag }}</span>
 </footer>
 </div>
 </body>

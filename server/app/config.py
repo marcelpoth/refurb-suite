@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # Defaults are the Cranfield University study average for laptops; put a manufacturer's product carbon footprint here if you have one.
     co2e_new_device_kg: int = 331
     co2e_refurbished_device_kg: int = 21
-    co2e_source: str = "Cranfield University study of remanufactured laptops (average, not measured on this device)"
+    co2e_source: str = "Cranfield University, study of remanufactured laptops"
 
     # Shared secret the bench agents send as X-Agent-Token. Empty = no check (trusted LAN only).
     agent_token: str = ""

@@ -263,7 +263,7 @@ def _public_dev(db: Session, token: str) -> Device:
 def public_report(token: str, request: Request, db: Session = Depends(get_db), lang: str | None = None):
     dev = _public_dev(db, token)
     t = PUBLIC_TEXT.get(lang or settings.report_language, PUBLIC_TEXT["sv"])
-    return render(request, "public_report.html", dev=dev, t=t, s=verdict.summary(dev), impact=impact.estimate(dev.chassis),
+    return render(request, "public_report.html", dev=dev, t=t, s=verdict.summary(dev, include_wipe=False), impact=impact.estimate(dev.chassis),
                   pdf=verdict.latest_report_pdf(dev), now=utcnow())
 
 

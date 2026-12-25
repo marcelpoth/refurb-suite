@@ -40,8 +40,10 @@ def _best_wipe(recs: list[WipeRecord]) -> WipeRecord | None:
     return sorted(pool, key=lambda w: (bool(w.method), w.finished_at or w.created_at))[-1] if pool else None
 
 
-def checks(dev: Device) -> list[dict]:
-    """Every check as {key, result, detail} with detail in neutral, number-only form; the template words it."""
+def checks(dev: Device, include_wipe: bool = True) -> list[dict]:
+    """Every check as {key, result, detail} with detail in neutral, number-only form; the template words it.
+
+    include_wipe=False leaves the erasure rows out: the public page does not show them."""
     out: list[dict] = []
     burn = _latest(dev, "burnin")
     func = _latest(dev, "functional")
@@ -52,7 +54,7 @@ def checks(dev: Device) -> list[dict]:
     if dev.battery_health is not None:
         pct = dev.battery_health
         r = PASS if pct >= settings.battery_grade_a else WATCH if pct >= settings.battery_grade_c else FAIL
-        out.append({"key": "battery", "result": r, "detail": {"percent": pct}})
+        out.append({"key": "battery", "result": r, "detail": {"percent": pct, "ok_from": settings.battery_grade_a}})
 
     # Drives: health from SMART at inventory and after burn-in
     for d in dev.disks:
@@ -107,7 +109,7 @@ def checks(dev: Device) -> list[dict]:
                                                                   "date": dev.windows_installed_at}})
 
     # Data wipe: one check per disk the machine has
-    for d in dev.disks:
+    for d in (dev.disks if include_wipe else []):
         best = _best_wipe(list(d.wipes))
         out.append({"key": "wipe", "result": PASS if best and best.status == "success" else FAIL if best else UNTESTED,
                     "detail": {"model": d.model, "serial": d.serial, "method": best.method if best else None}})
@@ -140,8 +142,8 @@ def wipe_rows(dev: Device) -> list[dict]:
     return rows
 
 
-def summary(dev: Device) -> dict:
-    cs = checks(dev)
+def summary(dev: Device, include_wipe: bool = True) -> dict:
+    cs = checks(dev, include_wipe)
     tested = [c for c in cs if c["result"] != UNTESTED]
     failed = [c for c in cs if c["result"] == FAIL]
     watch = [c for c in cs if c["result"] == WATCH]

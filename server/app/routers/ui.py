@@ -18,7 +18,7 @@ from ..db import get_db
 from ..models import GRADES, STATUSES, WINDOWS_PLANS, Device, Photo, WipeRecord, utcnow
 from ..services import devices as devsvc
 from ..public_text import TEXT as PUBLIC_TEXT
-from ..services import grading, impact, medusa, pipeline, purchase_import, report, verdict, wipe_import
+from ..services import datasheet, grading, impact, medusa, pipeline, purchase_import, report, verdict, wipe_import
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -223,6 +223,14 @@ def device_report(tag: str, db: Session = Depends(get_db), lang: str | None = No
                     headers={"Content-Disposition": f'inline; filename="{report_id}.pdf"'})
 
 
+@router.get("/devices/{tag}/datasheet.pdf")
+def device_datasheet(tag: str, db: Session = Depends(get_db), lang: str | None = None):
+    """The customer datasheet, to attach to the order mail."""
+    dev = _dev_or_404(db, tag)
+    return Response(content=datasheet.build_pdf(dev, lang), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{dev.asset_tag}-datasheet.pdf"'})
+
+
 @router.get("/devices/{tag}/label", response_class=HTMLResponse)
 def label(tag: str, request: Request, db: Session = Depends(get_db)):
     dev = _dev_or_404(db, tag)
@@ -261,20 +269,17 @@ def _public_dev(db: Session, token: str) -> Device:
 
 @router.get("/r/{token}", response_class=HTMLResponse)
 def public_report(token: str, request: Request, db: Session = Depends(get_db), lang: str | None = None):
+    """The customer datasheet behind the QR label. Same rows as the PDF."""
     dev = _public_dev(db, token)
-    t = PUBLIC_TEXT.get(lang or settings.report_language, PUBLIC_TEXT["sv"])
-    return render(request, "public_report.html", dev=dev, t=t, s=verdict.summary(dev, include_wipe=False), impact=impact.estimate(dev.chassis),
-                  pdf=verdict.latest_report_pdf(dev), now=utcnow())
+    f = datasheet.facts(dev, lang or settings.report_language)
+    return render(request, "public_report.html", dev=dev, f=f, t=f["t"])
 
 
-@router.get("/r/{token}/report.pdf")
-def public_report_pdf(token: str, db: Session = Depends(get_db)):
-    """The newest condition report that was generated in the portal. Nothing is generated on a public request."""
+@router.get("/r/{token}/datasheet.pdf")
+def public_datasheet_pdf(token: str, db: Session = Depends(get_db), lang: str | None = None):
     dev = _public_dev(db, token)
-    p = verdict.latest_report_pdf(dev)
-    if not p:
-        raise HTTPException(404, "No PDF report has been issued for this machine yet")
-    return FileResponse(p, media_type="application/pdf", filename=p.name)
+    return Response(content=datasheet.build_pdf(dev, lang), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{dev.asset_tag}-datasheet.pdf"'})
 
 
 @router.get("/r/{token}/certificate/{wipe_id}")

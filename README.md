@@ -68,20 +68,26 @@ Each report gets an ID (`<tag>-<date>-<time>`), is stored under `data/reports/`,
 device history, so a copy handed over later can be checked against the original. Language: `REPORT_LANGUAGE=sv|en`
 in `.env`, or `?lang=en` on the URL for a single report.
 
-## Public report behind the QR label
+## Customer datasheet behind the QR label
 
 Every device has a public page, `/r/<token>` (token = 12 random characters stored on the device), that the label's QR
-code opens: the verdict in one line, every check with pass / watch / fail, what was *not* tested, the data-wipe record
-per drive with method and NIST SP 800-88 level, the specifications as the machine reports them, the emissions avoided by
-reuse, a link to the latest PDF condition report and to each wipe certificate. Swedish by default, `?lang=en` for
-English, `REPORT_LANGUAGE` sets the default. Nothing on the page links into the portal.
+code opens: a datasheet for the buyer. Manufacturer, model, type, serial; processor, memory with module count, storage
+with bus type and model, graphics, screen, network cards, Bluetooth, camera, TPM 2.0, Secure Boot, the installed
+Windows edition with date and activation state; the cosmetic grade, battery capacity on laptops, the test date and the
+result in one line listing what was checked, and a remark per check that was not a plain pass. `WARRANTY_TEXT` adds a
+warranty row. The same rows come as a PDF at `/r/<token>/datasheet.pdf` and, in the portal, at
+`/devices/<tag>/datasheet.pdf` (the "Datasheet" button on the device page) to attach to the order mail. Swedish by
+default, `?lang=en` for English, `REPORT_LANGUAGE` sets the default.
+
+The datasheet carries no prices, no lot, no erasure records and no links into the portal. The condition report with the
+erasure certificates attached stays portal-only (`/devices/<tag>/report.pdf`).
 
 The portal's own scanner recognises the same URL and opens the device page, so one label serves the technician and the
 buyer. Set `PUBLIC_BASE_URL` to the address customers can reach (for example `https://report.yardlo.se`) and expose only
 `/r/` and `/static/` through your reverse proxy: the rest of the portal has no login. The link is also put in the Medusa
-product description and on the PDF report.
+product description and on the condition report.
 
-Emissions: the page shows "~310 kg CO2e avoided" with car-kilometre and tree equivalents. The figures come from the
+Emissions: the Medusa description and the condition report state the CO2e a reuse avoids. The figures come from the
 Cranfield University study of remanufactured laptops (331 kg to make a new laptop, 21 kg to refurbish one) and are
 marked as a study average, not a measurement; `CO2E_NEW_DEVICE_KG` / `CO2E_REFURBISHED_DEVICE_KG` override them.
 

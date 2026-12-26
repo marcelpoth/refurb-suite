@@ -49,7 +49,7 @@ def describe(dev: Device) -> str:
         lines.append(f"Skick: {dev.grade}. {GRADE_TEXT.get(dev.grade, '')}")
     lines.append("Alla lagringsenheter är raderade med certifierad metod. Raderingsintyg finns.")
     if dev.report_url:
-        lines.append(f"Testrapport för just denna dator: {dev.report_url}")
+        lines.append(f"Datablad för just denna dator: {dev.report_url}")
     saved = impact.estimate(dev.chassis)["saved_kg"]
     lines.append(f"Att köpa den här datorn rekonditionerad i stället för ny undviker uppskattningsvis {saved} kg CO2e "
                  "(studiegenomsnitt, inte uppmätt på denna maskin).")

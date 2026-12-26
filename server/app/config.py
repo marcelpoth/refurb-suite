@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     asset_prefix: str = "YL"
     # Printed on ShredOS wipe certificates ("Organisation Performing The Disk Erasure"); customer block stays empty unless set
     company_address: str = ""
+    warranty_text: str = ""          # one line on the customer datasheet, e.g. "12 månader"; empty hides the row
     company_contact: str = ""
     company_phone: str = ""
     operator_name: str = ""          # "Technician/Operator ID" on the certificate

@@ -374,7 +374,7 @@ def test_hardware_wipe_certifies_and_skips_shredos(client):
 
 
 def test_public_report_page(client):
-    """The QR label opens /r/<token>: a customer-facing page with verdict, wipe proof and specs, no portal links."""
+    """The QR label opens /r/<token>: the customer datasheet (facts, test result, no erasure records, no portal links)."""
     import copy
     inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="PUB-1", asset_tag=None)
     inv["components"][0]["serial"] = "PUBDISK0001"
@@ -385,8 +385,7 @@ def test_public_report_page(client):
     token = url.rsplit("/", 1)[1]
     # only the inventory so far: battery and drive health come from it, memory and processor are listed as not tested
     page = client.get(f"/r/{token}?lang=en").text
-    assert "Test report" in page and "EliteBook 840 G6" in page
-    assert page.count(">Not tested<") >= 2
+    assert "Datasheet" in page and "EliteBook 840 G6" in page
     assert "/devices/" not in page   # no way into the portal from the public page
     # wipe + tests + Windows
     client.post("/api/ingest/wipe", json={"serial": "PUB-1", "drive_serial": "PUBDISK0001", "drive_model": "MZVLB256HAHQ",
@@ -398,12 +397,17 @@ def test_public_report_page(client):
                                           "results": {"screen": {"result": "pass"}, "keyboard": {"result": "pass", "note": "all keys"}}})
     client.post("/api/ingest/windows", json={"serial": "PUB-1", "stage": "sealed", "edition": "Pro", "activation": "Licensed", "details": {}})
     page = client.get(f"/r/{token}?lang=en").text
-    assert "Passed with 1 remark" in page      # battery 82 % is under the 85 % pass threshold
-    assert "kg CO2e" in page and "Windows 11 Pro" in page and "1800 MB/s" in page
-    # erasure records stay out of the customer's page
+    assert "Passed with 1 remark" in page and "82% of new capacity" in page   # battery 82 % is under the 85 % pass threshold
+    assert "Windows 11 Pro" in page and "activated" in page and "Memory, Processor" in page
+    # erasure records, prices and the lot stay out of the customer's page
     assert "PUBDISK0001" not in page and "Secure Erase" not in page and "wipe" not in page.lower()
     sv = client.get(f"/r/{token}").text
-    assert "Testprotokoll" in sv and "Godkänd med 1 anmärkning" in sv and "Raderad" not in sv
+    assert "Datablad" in sv and "Godkänd med 1 anmärkning" in sv and "Raderad" not in sv
+    # the datasheet PDF, from both sides; the condition report with the certificates is portal-only
+    pdf = client.get(f"/r/{token}/datasheet.pdf")
+    assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF"
+    assert client.get(f"/devices/{tag}/datasheet.pdf?lang=en").status_code == 200
+    assert client.get(f"/r/{token}/report.pdf").status_code == 404
     # certificate download is limited to this device's successful wipes
     wid = client.get(f"/api/devices/{tag}").json()["wipes"][0]["id"]
     assert client.get(f"/r/{token}/certificate/{wid}").status_code == 200
@@ -411,9 +415,6 @@ def test_public_report_page(client):
     foreign = next(d for d in other if d["asset_tag"] != tag)
     assert client.get(f"/r/{foreign['report_url'].rsplit('/', 1)[1]}/certificate/{wid}").status_code == 404
     assert client.get("/r/doesnotexist1").status_code == 404
-    assert client.get(f"/r/{token}/report.pdf").status_code == 404     # no PDF generated in the portal yet
-    client.get(f"/devices/{tag}/report.pdf")
-    assert client.get(f"/r/{token}/report.pdf").status_code == 200
     # the technician's scanner resolves the same URL to the device page; the label carries it
     r = client.get("/go", params={"tag": url}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/devices/{tag}"

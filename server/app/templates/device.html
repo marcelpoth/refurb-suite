@@ -31,8 +31,8 @@
 
 <div class="actions" style="margin-bottom:12px">
   <a class="btn quiet" href="/devices/{{ dev.asset_tag }}/label"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9h4v4H7zM14 9h3M14 13h3"/></svg>Label</a>
-  <a class="btn quiet" href="/r/{{ dev.report_token }}" target="_blank"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h6M9 16h6"/></svg>Public report</a>
-  <a class="btn quiet" href="/devices/{{ dev.asset_tag }}/report.pdf" target="_blank"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 20h16"/></svg>PDF report</a>
+  <a class="btn quiet" href="/devices/{{ dev.asset_tag }}/datasheet.pdf" target="_blank"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h6M9 16h6"/></svg>Datasheet</a>
+  <a class="btn quiet" href="/devices/{{ dev.asset_tag }}/report.pdf" target="_blank"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 20h16"/></svg>Condition report</a>
   <a class="btn quiet" href="/test/{{ dev.asset_tag }}"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M9 10l2 2 4-4"/></svg>Functional test</a>
   {% if medusa_enabled() %}
   <form method="post" action="/devices/{{ dev.asset_tag }}/medusa" style="display:contents"><button class="primary" {% if dev.medusa_product_id %}disabled title="already exported"{% endif %}><svg viewBox="0 0 24 24"><path d="M4 6h16l-1.5 9h-13z"/><circle cx="9" cy="19" r="1"/><circle cx="16" cy="19" r="1"/></svg>{{ 'In the shop' if dev.medusa_product_id else 'Create shop draft' }}</button></form>
@@ -132,7 +132,7 @@
     <input type="hidden" name="purchase_price" value="{{ dev.purchase_price or '' }}"><input type="hidden" name="notes" value="{{ dev.notes or '' }}">
     <button class="primary">Save details</button>
   </form>
-  <p class="helper">Public report: <a href="/r/{{ dev.report_token }}" target="_blank">{{ dev.report_url }}</a>{% if dev.medusa_product_id %} · Medusa product {{ dev.medusa_product_id }}{% endif %}{% if dev.oem_key_present %} · firmware key {{ dev.oem_windows_key[:5] }}-…{% endif %}</p>
+  <p class="helper">Customer datasheet (QR on the label): <a href="/r/{{ dev.report_token }}" target="_blank">{{ dev.report_url }}</a>{% if dev.medusa_product_id %} · Medusa product {{ dev.medusa_product_id }}{% endif %}{% if dev.oem_key_present %} · firmware key {{ dev.oem_windows_key[:5] }}-…{% endif %}</p>
 </details>
 
 <section class="grid2">

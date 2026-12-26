@@ -3,9 +3,10 @@ body { margin: 0; background: #fff; color: #111; font: 15px/1.5 system-ui, -appl
 .page { max-width: 720px; margin: 0 auto; padding: 20px 18px 40px; }
 a { color: #111; }
 .top { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 24px; }
-h1 { font-size: 22px; font-weight: 600; margin: 0 0 12px; }
-h2 { font-size: 15px; font-weight: 600; margin: 28px 0 6px; }
-dl { display: grid; grid-template-columns: 9em 1fr; gap: 3px 12px; margin: 0; }
+h1 { font-size: 22px; font-weight: 600; margin: 0 0 2px; }
+.lead { margin: 0 0 8px; font-size: 16px; }
+h2 { font-size: 14px; font-weight: 600; margin: 24px 0 4px; padding-bottom: 3px; border-bottom: 1px solid #111; }
+dl { display: grid; grid-template-columns: 10em 1fr; gap: 4px 12px; margin: 0; }
 dl.head { border-top: 1px solid #111; border-bottom: 1px solid #111; padding: 8px 0; margin-bottom: 20px; }
 dt { color: #555; } dd { margin: 0; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 14px; }

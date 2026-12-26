@@ -5,7 +5,7 @@ from __future__ import annotations
 
 TEXT = {
     "sv": {
-        "lang": "sv", "title": "Testprotokoll",
+        "lang": "sv", "title": "Datablad",
         "report_id": "Rapport-ID", "serial": "Serienummer", "model": "Modell", "checked": "Testad", "grade": "Skick", "result": "Resultat",
         "grade_text": {"A": "mycket gott, obetydliga bruksspår", "B": "gott, lättare bruksspår",
                        "C": "fungerande, tydliga bruksspår", "D": "fungerande, slitet"},
@@ -36,10 +36,13 @@ TEXT = {
         "chassis": {"laptop": "bärbar dator", "desktop": "stationär dator", "all-in-one": "allt-i-ett", "mini": "minidator", "tablet": "surfplatta", "server": "server"},
         "impact_h": "Utsläpp", "impact_text": "Att tillverka en ny dator ger omkring {new} kg CO2e, att rekonditionera en begagnad omkring {refurb} kg. "
                                                 "Siffrorna är genomsnitt, inte mätningar på den här datorn. Källa: {source}.",
-        "pdf": "Rapport som PDF", "lang_switch": "English", "lang_other": "en",
+        "datasheet": "Datablad", "machine": "Dator", "condition": "Skick och test", "network": "Nätverk", "webcam": "Webbkamera",
+        "os": "Operativsystem", "installed": "installerad", "activated": "aktiverad", "battery": "Batteri",
+        "battery_value": "{percent} % av ny kapacitet", "warranty": "Garanti", "online": "Databladet finns även på", "pdf": "Datablad som PDF",
+        "lang_switch": "English", "lang_other": "en",
     },
     "en": {
-        "lang": "en", "title": "Test report",
+        "lang": "en", "title": "Datasheet",
         "report_id": "Report ID", "serial": "Serial number", "model": "Model", "checked": "Tested", "grade": "Condition", "result": "Result",
         "grade_text": {"A": "very good, hardly any signs of use", "B": "good, light signs of use",
                        "C": "working, visible signs of use", "D": "working, worn"},
@@ -70,7 +73,10 @@ TEXT = {
         "chassis": {"laptop": "laptop", "desktop": "desktop", "all-in-one": "all-in-one", "mini": "mini PC", "tablet": "tablet", "server": "server"},
         "impact_h": "Emissions", "impact_text": "Making a new computer emits about {new} kg CO2e, refurbishing a used one about {refurb} kg. "
                                                  "These are averages, not measurements of this computer. Source: {source}.",
-        "pdf": "Report as PDF", "lang_switch": "Svenska", "lang_other": "sv",
+        "datasheet": "Datasheet", "machine": "Computer", "condition": "Condition and test", "network": "Network", "webcam": "Camera",
+        "os": "Operating system", "installed": "installed", "activated": "activated", "battery": "Battery",
+        "battery_value": "{percent}% of new capacity", "warranty": "Warranty", "online": "This datasheet is also at", "pdf": "Datasheet as PDF",
+        "lang_switch": "Svenska", "lang_other": "sv",
     },
 }
 TEXT["sv"]["verdict"]["fail_pl"] = "Underkänd, {n} fel"

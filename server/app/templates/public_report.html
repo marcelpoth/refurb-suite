@@ -1,11 +1,11 @@
-{# Public test report behind the QR label. A customer reads this: no portal chrome, no links into the portal, no erasure records. #}
+{# Customer datasheet behind the QR label. Rows come from services/datasheet.facts(), the same rows as the PDF. #}
 <!doctype html>
 <html lang="{{ t.lang }}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{ t.title }} {{ dev.asset_tag }} · {{ settings.company_name }}</title>
+<title>{{ t.datasheet }} {{ dev.title }} · {{ settings.company_name }}</title>
 <link rel="stylesheet" href="/static/report.css">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 </head>
@@ -13,64 +13,23 @@
 <div class="page">
 <div class="top"><span>{{ settings.company_name }}</span><a href="?lang={{ t.lang_other }}">{{ t.lang_switch }}</a></div>
 
-<h1>{{ t.title }}</h1>
-<dl class="head">
-  <dt>{{ t.model }}</dt><dd>{{ dev.title }}{% if dev.chassis %}, {{ t.chassis.get(dev.chassis, dev.chassis) }}{% endif %}</dd>
-  {% if dev.serial %}<dt>{{ t.serial }}</dt><dd class="mono">{{ dev.serial }}</dd>{% endif %}
-  <dt>{{ t.report_id }}</dt><dd class="mono">{{ dev.asset_tag }}</dd>
-  <dt>{{ t.checked }}</dt><dd>{{ s.checked_at.strftime('%Y-%m-%d') }}</dd>
-  <dt>{{ t.result }}</dt><dd class="v-{{ s.verdict }}">
-    {%- if s.verdict == 'pass' %}{{ t.verdict.pass }}
-    {%- elif s.verdict == 'watch' %}{{ (t.verdict.watch if s.watch == 1 else t.verdict.watch_pl).format(n=s.watch) }}
-    {%- elif s.verdict == 'fail' %}{{ (t.verdict.fail if s.failed == 1 else t.verdict.fail_pl).format(n=s.failed) }}
-    {%- else %}{{ t.verdict.untested }}{% endif %}{% if s.tested %}, {{ t.of_checks.format(tested=s.tested) }}{% endif %}</dd>
-  <dt>{{ t.grade }}</dt><dd>{% if dev.grade %}{{ dev.grade }}, {{ t.grade_text[dev.grade] }}{% else %}{{ t.grade_none }}{% endif %}</dd>
-</dl>
+<h1>{{ t.datasheet }}</h1>
+<p class="lead">{{ dev.title }}</p>
 
-<table>
-<thead><tr><th>{{ t.col_check }}</th><th>{{ t.col_result }}</th><th>{{ t.col_note }}</th></tr></thead>
-<tbody>
-{% for c in s.checks %}
-  {% set d = c.detail %}
-  <tr>
-    <td>{{ t.checks[c.key] }}{% if c.key == 'drive' and d.model %}<br><small>{{ d.model }}</small>{% endif %}</td>
-    <td class="r {{ c.result }}">{{ t.mark[c.result] }}</td>
-    <td>
-      {%- if c.result == 'untested' %}
-      {%- elif c.key == 'battery' %}{{ t.d.battery.format(percent=d.percent, ok=d.ok_from) }}
-      {%- elif c.key == 'drive' %}{% if d.smart_failed %}{{ t.d.drive_fail }}{% elif d.bad_sectors %}{{ t.d.drive_bad }}{% elif d.wear is not none and d.wear >= 70 %}{{ t.d.drive_wear.format(wear=d.wear) }}{% else %}{{ t.d.drive_ok }}{% endif %}{% if d.hours %}, {{ t.d.hours.format(hours=d.hours) }}{% endif %}
-      {%- elif c.key == 'memory' %}{% if c.result == 'fail' %}{{ t.d.memory_fail }}{% else %}{{ t.d.memory.format(gb=d.gb, minutes=d.minutes or '?') }}{% endif %}
-      {%- elif c.key == 'processor' %}{% if d.peak_c is not none %}{{ t.d.processor.format(peak_c=d.peak_c) }}{% endif %}{% if d.throttle_pct %}{{ t.d.throttle.format(throttle_pct=d.throttle_pct) }}{% endif %}
-      {%- elif c.key == 'disk_speed' %}{{ t.d.disk_speed.format(slot=d.slot, read=d.read) }}
-      {%- elif c.key == 'wifi' %}{{ t.d.wifi.format(networks=d.networks) if d.networks else t.d.wifi_none }}
-      {%- elif c.key == 'tpm' %}{{ t.d.tpm if c.result == 'pass' else t.d.tpm_no }}
-      {%- elif c.key == 'windows' %}{{ t.d.windows.format(edition=d.edition or '', activation=d.activation or '–') }}
-      {%- else %}{{ t.d.hand }}{% if d.note %}: {{ d.note }}{% endif %}{% endif -%}
-    </td>
-  </tr>
-{% endfor %}
-</tbody>
-</table>
-{% if dev.grade %}<p class="small">{{ t.grade_note }}</p>{% endif %}
+<h2>{{ t.machine }}</h2>
+<dl>{% for k, v in f.machine %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
 
 <h2>{{ t.specs }}</h2>
-<dl class="specs">
-  <dt>{{ t.manufacturer }}</dt><dd>{{ dev.manufacturer|clean_vendor or '–' }}</dd>
-  <dt>{{ t.model }}</dt><dd>{{ dev.model or dev.product_name or '–' }}</dd>
-  <dt>{{ t.cpu }}</dt><dd>{{ dev.cpu or '–' }}</dd>
-  <dt>{{ t.ram }}</dt><dd>{% if dev.ram_total_mb %}{{ dev.ram_total_mb // 1024 }} GB{% set mods = dev.components|selectattr('kind','equalto','ram')|list %}{% if mods %} ({{ mods|length }} × {{ mods[0].size_human }}{% if mods[0].model %}, {{ mods[0].model }}{% endif %}){% endif %}{% else %}–{% endif %}</dd>
-  <dt>{{ t.storage }}</dt><dd>{% for d in dev.disks %}{{ d.size_human }} {{ d.model or '' }}{% if not loop.last %}<br>{% endif %}{% else %}{{ dev.storage_summary or '–' }}{% endfor %}</dd>
-  <dt>{{ t.gpu }}</dt><dd>{{ dev.gpu or '–' }}</dd>
-  {% if dev.screen %}<dt>{{ t.screen }}</dt><dd>{{ dev.screen }}</dd>{% endif %}
-  {% if dev.has_tpm2 is not none %}<dt>TPM 2.0</dt><dd>{{ t.yes if dev.has_tpm2 else t.no }}</dd>{% endif %}
-  {% if dev.secure_boot is not none %}<dt>{{ t.secure_boot }}</dt><dd>{{ t.yes if dev.secure_boot else t.no }}</dd>{% endif %}
-  {% if dev.windows_installed_at %}<dt>Windows</dt><dd>Windows 11 {{ dev.windows_edition or '' }}, {{ dev.windows_installed_at.strftime('%Y-%m-%d') }}</dd>{% endif %}
-</dl>
+<dl>{% for k, v in f.specs %}<dt>{{ k }}</dt><dd>{{ v|replace('\n', '<br>')|safe if '\n' in v else v }}</dd>{% endfor %}</dl>
 
-<h2>{{ t.impact_h }}</h2>
-<p>{{ t.impact_text.format(new=impact.new_kg, refurb=impact.refurbished_kg, source=impact.source) }}</p>
+<h2>{{ t.condition }}</h2>
+<dl>{% for k, v in f.condition %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+{% if f.remarks %}
+<h2>{{ t.col_note }}</h2>
+<dl>{% for k, v in f.remarks %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}</dl>
+{% endif %}
 
-{% if pdf %}<p><a href="/r/{{ dev.report_token }}/report.pdf">{{ t.pdf }}</a></p>{% endif %}
+<p><a href="/r/{{ dev.report_token }}/datasheet.pdf?lang={{ t.lang }}">{{ t.pdf }}</a></p>
 
 <footer>{{ settings.company_name }}{% if settings.company_address %}, {{ settings.company_address }}{% endif %} · <a href="{{ settings.support_url }}">{{ settings.support_url.replace('https://','').replace('http://','') }}</a></footer>
 </div>

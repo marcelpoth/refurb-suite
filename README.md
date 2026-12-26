@@ -79,7 +79,8 @@ warranty row. The same rows come as a PDF at `/r/<token>/datasheet.pdf` and, in 
 `/devices/<tag>/datasheet.pdf` (the "Datasheet" button on the device page) to attach to the order mail. Swedish by
 default, `?lang=en` for English, `REPORT_LANGUAGE` sets the default.
 
-The datasheet carries no prices, no lot, no erasure records and no links into the portal. The condition report with the
+The datasheet carries no prices, no lot, no erasure records, no asset tag and nothing that points at our systems:
+the PDF has no QR code, no web address and no portal link, only the machine facts and the company footer. The condition report with the
 erasure certificates attached stays portal-only (`/devices/<tag>/report.pdf`).
 
 The portal's own scanner recognises the same URL and opens the device page, so one label serves the technician and the

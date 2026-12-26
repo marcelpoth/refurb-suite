@@ -1,13 +1,10 @@
 """Customer datasheet: the facts about one machine, as the public page (/r/<token>) and as a PDF to send with it.
 
-Both outputs are built from the same rows, so they cannot drift apart. No erasure records, no prices, no portal links:
-a buyer reads this.
+Both outputs are built from the same rows, so they cannot drift apart. No erasure records, no prices, no asset tags,
+no QR codes or links back to the portal: a buyer reads this, and nothing in it should point at our systems.
 """
 from __future__ import annotations
 
-import io
-
-import segno
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
@@ -162,18 +159,10 @@ def build_pdf(dev: Device, lang: str | None = None) -> bytes:
     doc.cell(0, 5, _s(settings.company_name), new_x=XPos.LMARGIN, new_y=YPos.NEXT); doc.set_text_color(0, 0, 0)
     doc.set_font("Helvetica", "B", 18); doc.cell(0, 10, _s(t["datasheet"]), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
     doc.set_font("Helvetica", "", 12); doc.cell(0, 7, _s(dev.title), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
-    if dev.report_url:   # QR to this very page in the top right corner
-        buf = io.BytesIO(); segno.make(dev.report_url, error="m").save(buf, kind="png", scale=3, border=0); buf.seek(0)
-        doc.image(buf, x=170, y=16, w=22)
-        doc.set_font("Helvetica", "", 7); doc.set_text_color(90, 90, 90); doc.set_xy(165, 39)
-        doc.cell(32, 4, _s(dev.asset_tag), align="C"); doc.set_text_color(0, 0, 0); doc.set_xy(18, doc.get_y())
     doc.ln(4)
     doc.heading(t["machine"]); doc.rows(f["machine"])
     doc.heading(t["specs"]); doc.rows(f["specs"])
     doc.heading(t["condition"]); doc.rows(f["condition"])
     if f["remarks"]:
         doc.heading(t["col_note"]); doc.rows(f["remarks"])
-    if dev.report_url:
-        doc.ln(5); doc.set_font("Helvetica", "", 8.5); doc.set_text_color(90, 90, 90)
-        doc.multi_cell(0, 4.5, _s(f"{t['online']}: {dev.report_url}"), align="L")
     return bytes(doc.output())

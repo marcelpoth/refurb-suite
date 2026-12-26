@@ -38,7 +38,7 @@ TEXT = {
                                                 "Siffrorna är genomsnitt, inte mätningar på den här datorn. Källa: {source}.",
         "datasheet": "Datablad", "machine": "Dator", "condition": "Skick och test", "network": "Nätverk", "webcam": "Webbkamera",
         "os": "Operativsystem", "installed": "installerad", "activated": "aktiverad", "battery": "Batteri",
-        "battery_value": "{percent} % av ny kapacitet", "warranty": "Garanti", "online": "Databladet finns även på", "pdf": "Datablad som PDF",
+        "battery_value": "{percent} % av ny kapacitet", "warranty": "Garanti", "pdf": "Datablad som PDF",
         "lang_switch": "English", "lang_other": "en",
     },
     "en": {
@@ -75,7 +75,7 @@ TEXT = {
                                                  "These are averages, not measurements of this computer. Source: {source}.",
         "datasheet": "Datasheet", "machine": "Computer", "condition": "Condition and test", "network": "Network", "webcam": "Camera",
         "os": "Operating system", "installed": "installed", "activated": "activated", "battery": "Battery",
-        "battery_value": "{percent}% of new capacity", "warranty": "Warranty", "online": "This datasheet is also at", "pdf": "Datasheet as PDF",
+        "battery_value": "{percent}% of new capacity", "warranty": "Warranty", "pdf": "Datasheet as PDF",
         "lang_switch": "Svenska", "lang_other": "sv",
     },
 }

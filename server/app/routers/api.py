@@ -263,11 +263,13 @@ def _sh_quote(v: str) -> str:
 
 
 @agent_router.get("/wipe/config.sh", response_class=PlainTextResponse)
-def wipe_config_sh():
-    """Sourced by scripts/pre-wipe.sh inside ShredOS: clock, organisation and customer for nwipe's certificate."""
+def wipe_config_sh(x_system_serial: str | None = Header(default=None), db: Session = Depends(get_db)):
+    """Sourced by scripts/pre-wipe.sh inside ShredOS: clock, organisation, customer and asset tag for nwipe's certificate."""
     s = settings
+    dev = devsvc.get_by_serial(db, x_system_serial)
     vals = {
         "UTC_NOW": utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+        "ASSET_TAG": dev.asset_tag if dev else "",
         "TIMEZONE_NAME": s.timezone,
         "POSIX_TZ": s.posix_tz,
         "BUSINESS_NAME": s.company_name,

@@ -11,15 +11,20 @@
 param(
   [Parameter(Mandatory)] [string]$Server,
   [string]$AssetTag = '',          # empty: looked up on the server by this machine's BIOS serial number
-  [string]$Company = 'Refurbished',
-  [string]$SupportUrl = '',
-  [string]$Model = '',
   [int]$Round = 1
 )
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory C:\Refurb -Force | Out-Null
 $log = 'C:\Refurb\audit.log'
 function Say($m) { $line = "$(Get-Date -Format s) $m"; Write-Host $line; Add-Content $log $line }
+# One copy at a time. After an update reboot the script is started by RunOnce, and Windows may also run the answer file's
+# audit command again, which would begin at round 1. Whoever comes second leaves, and the round is kept on disk.
+$mutex = New-Object System.Threading.Mutex($false, 'Global\RefurbAudit')
+$first = $true
+try { $first = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $first = $true }
+if (-not $first) { Say "another copy of the audit script is already running, leaving"; exit 0 }
+$roundFile = 'C:\Refurb\round.txt'
+if (Test-Path $roundFile) { $Round = [Math]::Max($Round, [int](Get-Content $roundFile -TotalCount 1)) }
 function LogTail { try { (Get-Content $log -Tail 80 -ErrorAction Stop) -join "`n" } catch { '' } }
 
 if (-not $AssetTag) {
@@ -28,9 +33,8 @@ if (-not $AssetTag) {
   $plan = $null
   for ($i = 0; $i -lt 60 -and -not $plan; $i++) { try { $plan = Invoke-RestMethod $url -TimeoutSec 20 } catch { Start-Sleep 10 } }
   if (-not $plan) { Say "cannot reach $url, giving up"; exit 1 }
-  $AssetTag = $plan.asset_tag; $Company = $plan.company_name; $SupportUrl = $plan.support_url
-  $Model = ("$($plan.manufacturer) $($plan.product_name)").Trim()
-  Say "serial $serial is $AssetTag ($Model)"
+  $AssetTag = $plan.asset_tag
+  Say "serial $serial is $AssetTag ($("$($plan.manufacturer) $($plan.product_name)".Trim()))"
 }
 function Post($stage, $details = @{}, $activation = $null) {
   $details['log'] = LogTail
@@ -43,7 +47,10 @@ function Post($stage, $details = @{}, $activation = $null) {
   Say "could not report stage ${stage}: $err"
 }
 function ScheduleResume {
-  $cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Refurb\audit.ps1 -Server '$Server' -AssetTag '$AssetTag' -Company '$Company' -SupportUrl '$SupportUrl' -Model '$Model' -Round $($Round + 1)"
+  # Double quotes only: with -File, powershell.exe hands single quotes to the script as part of the value and splits on
+  # the spaces inside them, so the script never starts. Windows also limits a RunOnce command to 260 characters.
+  Set-Content $roundFile ($Round + 1)
+  $cmd = "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Refurb\audit.ps1 -Server `"$Server`" -AssetTag `"$AssetTag`" -Round $($Round + 1)"
   Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'RefurbAudit' -Value $cmd
 }
 

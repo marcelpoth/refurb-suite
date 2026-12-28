@@ -682,13 +682,28 @@ UNFREEZE = OPTS.get("refurb_unfreeze", "0") == "1"   # try a 10 s suspend-to-RAM
 def _sample_offsets(size: int) -> list[int]:
     if size <= 2 * SAMPLE_BYTES:
         return [0]
-    step = (size - SAMPLE_BYTES) // (SAMPLE_COUNT - 1)
+    step = (size - SAMPLE_BYTES) // (SAMPLE_COUNT - 1) // 4096 * 4096
     offs = [i * step for i in range(SAMPLE_COUNT)]
     return sorted(set(offs + [0, size - SAMPLE_BYTES]))
 
 
+def _mark_samples(dev: str, offsets: list[int], log: list[str]) -> list[tuple[int, bool, str]]:
+    """Write random data to every sampled block just before the erase, then read the blocks back. The check afterwards
+    then proves something on a drive that was already empty too. Returns the same as _read_samples."""
+    try:
+        with open(dev, "r+b", buffering=0) as f:
+            for off in offsets:
+                f.seek(off)
+                f.write(os.urandom(SAMPLE_BYTES))
+            os.fsync(f.fileno())
+    except OSError as e:
+        log.append(f"could not write test data before the erase: {e}")
+    return _read_samples(dev, offsets)
+
+
 def _read_samples(dev: str, offsets: list[int]) -> list[tuple[int, bool, str]]:
-    """(offset, all_zero, sha256 prefix) for every sampled block, read past the page cache."""
+    """(offset, blank, sha256 prefix) for every sampled block, read past the page cache. Blank = all 0x00 or all 0xFF:
+    an erased drive may return either."""
     import hashlib
     sh(f"blockdev --flushbufs {dev} 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches", timeout=30)
     out = []
@@ -697,7 +712,7 @@ def _read_samples(dev: str, offsets: list[int]) -> list[tuple[int, bool, str]]:
             for off in offsets:
                 f.seek(off)
                 buf = f.read(SAMPLE_BYTES)
-                out.append((off, not any(buf), hashlib.sha256(buf).hexdigest()[:16]))
+                out.append((off, bool(buf) and buf[0] in (0, 255) and buf.count(buf[0]) == len(buf), hashlib.sha256(buf).hexdigest()[:16]))
     except OSError as e:
         out.append((-1, False, f"read error: {e}"))
     return out
@@ -708,8 +723,8 @@ def _verify(dev: str, before: list, crypto: bool) -> tuple[bool, str]:
     if any(a[0] < 0 for a in after):
         return False, "verification read failed: " + after[-1][2]
     if not crypto:
-        zero = sum(1 for a in after if a[1])
-        return zero == len(after), f"sampled {zero}/{len(after)} blocks zero"
+        blank = sum(1 for a in after if a[1])
+        return bool(after) and blank == len(after), f"sampled {blank}/{len(after)} blocks blank"
     # Crypto erase leaves ciphertext, not zeros: every block that held data before must now read differently.
     had_data = [(b, a) for b, a in zip(before, after) if not b[1]]
     changed = sum(1 for b, a in had_data if b[2] != a[2])
@@ -729,18 +744,33 @@ def _nvme_json(cmd: str) -> dict:
         return {}
 
 
+def _nvme_sanitize_state(ctrl: str) -> tuple[int, int] | None:
+    """(SSTAT, SPROG) from the raw sanitize log page, whose layout the NVMe specification fixes. nvme-cli's JSON is not
+    usable here: version 2 nests the values under the device name and writes the status as text."""
+    try:
+        raw = subprocess.run(["nvme", "sanitize-log", ctrl, "--raw-binary"], capture_output=True, timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if len(raw) < 4:
+        return None
+    return int.from_bytes(raw[2:4], "little"), int.from_bytes(raw[0:2], "little")
+
+
 def _nvme_wait_sanitize(ctrl: str, log: list, hours: float = 6) -> bool:
     t_end = time.time() + hours * 3600
-    last = -1
+    last, idle = -1, 0
     while time.time() < t_end:
-        j = _nvme_json(f"nvme sanitize-log {ctrl} -o json")
-        sstat = int(j.get("sstat", 0)) & 0x7
-        prog = int(j.get("sprog", 0))
+        state = _nvme_sanitize_state(ctrl)
+        sstat, prog = (state[0] & 0x7, state[1]) if state else (0, 0)
         if sstat in (1, 4):
-            log.append(f"sanitize completed (sstat {j.get('sstat')})")
+            log.append(f"sanitize completed (sstat 0x{state[0]:x})")
             return True
         if sstat == 3:
-            log.append(f"sanitize FAILED (sstat {j.get('sstat')})")
+            log.append(f"sanitize FAILED (sstat 0x{state[0]:x})")
+            return False
+        idle = 0 if sstat == 2 else idle + 1
+        if idle >= 12:  # a minute without "in progress": the drive never started, or its log cannot be read
+            log.append("sanitize did not start" if state else "sanitize log cannot be read")
             return False
         if prog // 6554 != last // 6554:
             say(f"  sanitize {prog * 100 // 65535}%")
@@ -757,7 +787,7 @@ def _erase_nvme(d: dict) -> dict:
     sanicap = int(idc.get("sanicap", 0) or 0)
     fna = int(idc.get("fna", 0) or 0)
     log.append(f"id-ctrl: sanicap=0x{sanicap:x} fna=0x{fna:x} model={idc.get('mn', '').strip()} fw={idc.get('fr', '').strip()}")
-    before = _read_samples(dev, _sample_offsets(int(d["size"])))
+    before = _mark_samples(dev, _sample_offsets(int(d["size"])), log)
     if sanicap & 0x2:
         method, action, crypto = "NVMe Sanitize (block erase)", 2, False
     elif sanicap & 0x1:
@@ -770,12 +800,11 @@ def _erase_nvme(d: dict) -> dict:
     started = now()
     ok = False
     if action is not None:
-        out = sh(f"nvme sanitize {ctrl} -a {action} 2>&1", timeout=120)
-        if re.search(r"invalid|unrecognized|usage", out, re.I):  # nvme-cli 2.x spelling
-            out += sh(f"nvme sanitize {ctrl} --sanact={'start-block-erase' if action == 2 else 'start-crypto-erase'} 2>&1", timeout=120)
+        out = sh(f"nvme sanitize {ctrl} -a {action} 2>&1 && echo ACCEPTED", timeout=120)
         log.append(f"nvme sanitize -a {action}: {out.strip()[:300]}")
-        time.sleep(3)
-        ok = _nvme_wait_sanitize(ctrl, log)
+        if "ACCEPTED" in out:  # a rejected command leaves the log page of an earlier sanitize in place: do not read that
+            time.sleep(3)
+            ok = _nvme_wait_sanitize(ctrl, log)
     else:
         ses = 2 if crypto else 1
         out = sh(f"nvme format {dev} --ses={ses} --force --timeout=7200000 2>&1", timeout=7300)
@@ -812,12 +841,13 @@ def _erase_ata(d: dict) -> dict:
                     "reason": "drive security is frozen by the firmware (left for ShredOS)", "log": sec[:800]}
     if re.search(r"^\s*enabled", sec, re.M) and not re.search(r"not\s+enabled", sec):
         return {"device_node": dev, "method": "ATA Secure Erase", "status": "skipped", "reason": "a security password is already set on this drive", "log": sec[:800]}
-    enhanced = "supported: enhanced erase" in sec
-    m = re.search(r"(\d+)\s*min for (?:ENHANCED )?SECURITY ERASE UNIT", sec)
+    # hdparm lists the feature either way, as "not supported: enhanced erase" on a drive without it
+    enhanced = bool(re.search(r"^\s*supported: enhanced erase", sec, re.M))
+    m = re.search(r"(\d+)\s*min for " + ("ENHANCED " if enhanced else "") + "SECURITY ERASE UNIT", sec)
     est = int(m.group(1)) if m else 60
     method = "ATA Secure Erase (enhanced)" if enhanced else "ATA Secure Erase"
     say(f"{d['slot']}: {method}, drive estimates {est} min")
-    before = _read_samples(dev, _sample_offsets(int(d["size"])))
+    before = _mark_samples(dev, _sample_offsets(int(d["size"])), log)
     started = now()
     out = sh(f"hdparm --user-master u --security-set-pass refurb {dev} 2>&1", timeout=60)
     log.append("set-pass: " + out.strip()[-200:])
@@ -835,8 +865,8 @@ def _erase_ata(d: dict) -> dict:
         return res
     sh(f"blockdev --rereadpt {dev} 2>/dev/null", timeout=30)
     verified, text = _verify(dev, before, crypto=False)
-    if not verified and re.search(r"sampled \d+/\d+ blocks zero", text):
-        # Some SSDs return ones or random data after a secure erase; a changed-block check is the fair test then.
+    if not verified and text.startswith("sampled"):
+        # Some SSDs return random data after a secure erase; a changed-block check is the fair test then.
         verified, text = _verify(dev, before, crypto=True)
     log.append(text)
     res.update(status="success" if verified else "failed", verify=text, reason=None if verified else "verification failed", log="\n".join(log))

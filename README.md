@@ -97,8 +97,9 @@ marked as a study average, not a measurement; `CO2E_NEW_DEVICE_KG` / `CO2E_REFUR
 Every plan with a wipe now runs **Fast erase** before ShredOS: the Alpine agent asks each internal drive to erase itself
 with its own command, NVMe Sanitize (block erase, else crypto erase), NVMe Format with secure-erase settings, or ATA
 Secure Erase (enhanced when offered). That takes minutes instead of hours and is NIST SP 800-88 "Purge" rather than the
-"Clear" of an overwrite. Afterwards the agent reads 64 sampled blocks across the drive (plus first and last) and only
-records success when all are zero, or, after a crypto erase, when every sampled block that held data has changed. One
+"Clear" of an overwrite. The agent writes random data to 64 sampled blocks across the drive (plus first and last) just
+before the erase and reads them back afterwards. It only records success when all are blank (0x00 or 0xFF), or, after a
+crypto erase, when every one has changed. One
 record per drive is posted to `POST /api/ingest/wipe`, stored as a text certificate under `data/certificates/` and linked to
 the disk like a ShredOS certificate.
 

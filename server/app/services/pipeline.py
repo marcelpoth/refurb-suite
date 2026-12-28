@@ -91,7 +91,7 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
         # The hook only knows that it uploaded files. Whether every disk the inventory saw really has a successful
         # certificate is decided here, so a ShredOS that found no drive (RAID/VMD mode, missing driver) cannot
         # move the plan on to burn-in or a Windows install on an unwiped disk.
-        missing = unwiped_disks(db, dev)
+        missing = unwiped_disks(db, dev, since=datetime.fromisoformat(plan["started_at"]))
         if not dev.disks:
             ok = False
             reason = ("the inventory found no disk in this machine, so nothing could be wiped or certified. On Dell/HP/"
@@ -109,8 +109,9 @@ def advance(db: Session, dev: Device, stage: str, ok: bool, reason: str | None =
         db.flush()
         return {"next": "poweroff", "stage": None, "state": "halted", "reason": plan["halt_reason"]}
     plan["done"].append(stage)
-    if stage == "hwwipe" and current_stage_of(plan) == "wipe" and dev.disks and not unwiped_disks(db, dev):
-        # Every disk already carries a successful certificate from the drive's own erase command: the overwrite
+    if stage == "hwwipe" and current_stage_of(plan) == "wipe" and dev.disks \
+            and not unwiped_disks(db, dev, since=datetime.fromisoformat(plan["started_at"])):
+        # Every disk got a successful certificate from the drive's own erase command in this run: the overwrite
         # with ShredOS would only cost hours, so it is marked done. Drives the command could not erase keep it.
         plan["done"].append("wipe")
         skip = "ShredOS overwrite skipped: every disk already erased and certified"
@@ -133,14 +134,16 @@ def current_stage_of(plan: dict) -> str | None:
     return None
 
 
-def unwiped_disks(db: Session, dev: Device) -> list[str]:
-    """Disks of the device without a successful wipe, as 'model serial' strings. Links loose certificates first."""
+def unwiped_disks(db: Session, dev: Device, since: datetime) -> list[str]:
+    """Disks of the device without a successful wipe since `since` (the start of the plan), as 'model serial' strings.
+    Older certificates do not count: a machine that was sold and came back holds a new owner's data. Links loose
+    certificates first."""
     from . import devices as devsvc  # local import: devices is the lower layer, but keep this module importable alone
     devsvc.relink_wipes(db, dev, actor="pipeline")
     db.flush()
     db.expire(dev, ["components", "wipes"])
     return [" ".join(x for x in (d.model, d.serial) if x) or f"disk #{d.id}"
-            for d in dev.disks if not any(w.status == "success" for w in d.wipes)]
+            for d in dev.disks if not any(w.status == "success" and w.created_at >= since for w in d.wipes)]
 
 
 def halt(db: Session, dev: Device, reason: str) -> None:

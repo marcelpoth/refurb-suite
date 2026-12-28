@@ -108,6 +108,9 @@ def test_pre_wipe_config_and_localtime(client):
     import datetime as dt
     r = client.get("/api/wipe/config.sh")
     assert r.status_code == 200 and "BUSINESS_NAME='Yardlo AB'" in r.text and "UTC_NOW='20" in r.text
+    assert "ASSET_TAG=''" in r.text   # unknown machine: the tag line stays off the certificate
+    tag = client.post("/api/devices", json={"serial": "CONF-1"}).json()["asset_tag"]
+    assert f"ASSET_TAG='{tag}'" in client.get("/api/wipe/config.sh", headers={"X-System-Serial": "CONF-1"}).text
     assert "POSIX_TZ='CET-1CEST,M3.5.0,M10.5.0/3'" in r.text
     r = client.get("/api/wipe/localtime")
     assert r.status_code == 200 and r.content.startswith(b"TZif2")

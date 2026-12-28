@@ -2,13 +2,15 @@
 # ShredOS pre-wipe hook: runs before nwipe starts when the kernel command line contains
 #   shredos_pre_wipe="http://SERVER:8088/scripts/pre-wipe.sh http://SERVER:8000"
 # 1. sets the clock from the server and installs the local time zone (ShredOS runs in UTC with no tzdata),
-# 2. writes /etc/nwipe/nwipe.conf with the organisation and customer printed on the PDF certificate,
+# 2. writes /etc/nwipe/nwipe.conf with the organisation, customer and asset tag printed on the PDF certificate,
 # 3. records nwipe's help, launcher and default config in /tmp/pre-wipe.log, which post-wipe.sh uploads.
 API="${1:-http://192.168.1.10:8000}"
 LOG=/tmp/pre-wipe.log
 say() { echo "[pre-wipe] $*" | tee -a "$LOG"; }
 
-if wget -q -O /tmp/wipe-config.sh "$API/api/wipe/config.sh"; then
+SERIAL="$(cat /sys/class/dmi/id/product_serial 2>/dev/null | tr -d '\n\r')"
+
+if wget -q -O /tmp/wipe-config.sh --header="X-System-Serial: $SERIAL" "$API/api/wipe/config.sh"; then
   . /tmp/wipe-config.sh
 else
   say "cannot fetch $API/api/wipe/config.sh; certificate keeps defaults"
@@ -26,12 +28,13 @@ mkdir -p /etc/nwipe
   echo "== launcher"; cat /usr/bin/nwipe_launcher 2>/dev/null
 } >>"$LOG" 2>&1
 
-SERIAL="$(cat /sys/class/dmi/id/product_serial 2>/dev/null | tr -d '\n\r')"
+# An empty User_Defined_Tag leaves the line off the certificate; without the setting nwipe prints "Tag: Empty Tag".
 cat >/etc/nwipe/nwipe.conf <<EOF
 PDF_Certificate:
 {
   PDF_Enable = "ENABLED";
   PDF_Preview = "DISABLED";
+  User_Defined_Tag = "${ASSET_TAG}";
 };
 Organisation_Details:
 {

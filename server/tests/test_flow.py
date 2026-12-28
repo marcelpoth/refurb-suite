@@ -426,3 +426,40 @@ def test_impact_estimate():
     from app.services import impact
     e = impact.estimate("laptop")
     assert e["saved_kg"] == 310 and e["new_kg"] == 331 and e["tree_years"] == 15 and e["car_km"] == 1820
+
+
+def test_certificate_from_an_earlier_run_does_not_skip_the_wipe(client):
+    """A machine that was wiped, sold and came back holds a new owner's data: only certificates from this run count."""
+    import copy
+    from datetime import timedelta
+
+    from app.db import SessionLocal
+    from app.models import WipeRecord
+
+    inv = copy.deepcopy(SAMPLE_INVENTORY); inv.update(serial="BACK-1", asset_tag=None)
+    inv["components"][0]["serial"] = "BACKDISK0001"
+    client.post("/api/ingest/inventory", json=inv)
+    wid = client.post("/api/ingest/wipe", json={"serial": "BACK-1", "drive_serial": "BACKDISK0001", "status": "success",
+                                                "method": "NVMe Sanitize (block erase)"}).json()["id"]
+    with SessionLocal() as db:
+        w = db.get(WipeRecord, wid)
+        w.created_at -= timedelta(days=200)
+        db.commit()
+    client.get("/api/boot/start", params={"serial": "BACK-1", "plan": "wipe_test"})
+    client.post("/api/ingest/inventory", json=inv)
+    client.post("/api/plan/advance", json={"serial": "BACK-1", "stage": "inventory", "ok": True})
+    # the fast erase could not handle the drive: ShredOS must run, and cannot pass on the old certificate either
+    r = client.post("/api/plan/advance", json={"serial": "BACK-1", "stage": "hwwipe", "ok": True}).json()
+    assert r["stage"] == "wipe"
+    r = client.post("/api/plan/advance", json={"serial": "BACK-1", "stage": "wipe", "ok": True}).json()
+    assert r["state"] == "halted" and "BACKDISK0001" in r["reason"]
+
+
+def test_audit_script_copies_match_and_resume_command_is_double_quoted():
+    """powershell.exe -File takes single quotes literally, so a resume command that uses them never starts the script."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    src = (root / "windows/audit/audit.ps1").read_bytes()
+    assert src == (root / "netboot/http/windows/audit.ps1").read_bytes()
+    cmd = next(l for l in src.decode().splitlines() if l.strip().startswith("$cmd ="))
+    assert "'" not in cmd and "-Round" in cmd and len(cmd) < 200

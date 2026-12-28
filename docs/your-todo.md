@@ -52,7 +52,7 @@ local (`TIMEZONE` / `POSIX_TZ`), set by the pre-wipe hook together with the cloc
 16. **USB stick** for machines that will not PXE boot: `netboot/usb/Make-UsbStick.ps1 -Drive E: -ServerIp 10.100.1.215`.
 17. **Fast erase on real drives.** The first time a plan runs after this change, check the device page after the
     *Fast erase* stage: its note lists each drive and what happened (`nvme0n1: NVMe Sanitize (block erase) in 3 min,
-    sampled 66/66 blocks zero` or `sda: drive security is frozen by the firmware (left for ShredOS)`), and the
+    sampled 66/66 blocks blank` or `sda: drive security is frozen by the firmware (left for ShredOS)`), and the
     certificate under Wipes holds the tool output. An interrupted ATA secure erase can leave the drive locked with
     password `refurb`: `hdparm --user-master u --security-disable refurb /dev/sdX` from the Alpine shell clears it.
 
